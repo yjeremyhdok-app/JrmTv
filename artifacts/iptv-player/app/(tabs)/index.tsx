@@ -295,6 +295,8 @@ function TiviMateScreen() {
       .filter(Boolean);
     // Look up the playlist name for this channel
     const playlist = playlists.find((p) => p.channels.some((c) => c.id === currentChannel.id));
+    // Prefer playlist-level DRM config; fall back to per-channel fields
+    const drm = playlist?.drmConfig;
     router.push({
       pathname: "/player",
       params: {
@@ -302,8 +304,11 @@ function TiviMateScreen() {
         name: currentChannel.name,
         logo: currentChannel.logo ?? "",
         headersJson: currentChannel.headers ? JSON.stringify(currentChannel.headers) : "",
-        drmType: currentChannel.drmType ?? "",
-        drmLicense: currentChannel.drmLicenseServer ?? "",
+        drmType:      drm?.type              || currentChannel.drmType              || "",
+        drmLicense:   drm?.licenseServer     || currentChannel.drmLicenseServer     || "",
+        drmCert:      drm?.certificateUrl    || currentChannel.drmCertificateUrl    || "",
+        drmHeadersJson: drm?.headers ? JSON.stringify(drm.headers) : "",
+        clearKeysJson:  drm?.clearKeys ? JSON.stringify(drm.clearKeys) : "",
         logoOverlaysJson: resolvedOverlays.length ? JSON.stringify(resolvedOverlays) : "",
         playlistName: playlist?.name ?? "",
       },

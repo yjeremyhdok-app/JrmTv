@@ -144,12 +144,35 @@ export default function PlayerScreen() {
     } catch {}
     return [];
   }, [displayId, ctxChannel?.id, playlists, getLogoById, params.logoOverlaysJson]);
+  // ── FairPlay certificate: fetch from URL → base64 bytes ─
+  const [certBase64, setCertBase64] = useState<string | null>(null);
+  useEffect(() => {
+    const certUrl = params.drmCert;
+    if (!certUrl || params.drmType !== "fairplay") { setCertBase64(null); return; }
+    // Already base64 (no slashes/dots typical in URLs) — use directly
+    if (!certUrl.startsWith("http")) { setCertBase64(certUrl); return; }
+    // Fetch the certificate binary and encode as base64
+    const proxyUrl = isNative
+      ? certUrl
+      : `/api/proxy/playlist?url=${encodeURIComponent(certUrl)}`;
+    fetch(proxyUrl)
+      .then((r) => r.arrayBuffer())
+      .then((buf) => {
+        const bytes = new Uint8Array(buf);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        setCertBase64(btoa(binary));
+      })
+      .catch(() => setCertBase64(null));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.drmCert, params.drmType]);
+
   const drmOptions = hasDrm ? {
     type: params.drmType as "widevine" | "fairplay" | "playready" | "clearkey",
-    ...(params.drmLicense   ? { licenseServer: params.drmLicense } : {}),
-    ...(Object.keys(drmHeaders).length ? { headers: drmHeaders }  : {}),
+    ...(params.drmLicense ? { licenseServer: params.drmLicense } : {}),
+    ...(Object.keys(drmHeaders).length ? { headers: drmHeaders } : {}),
     ...(params.drmType === "clearkey" && Object.keys(clearKeys).length ? { clearKeys } : {}),
-    ...(params.drmCert ? { base64CertificateData: params.drmCert } : {}),
+    ...(params.drmType === "fairplay" && certBase64 ? { base64CertificateData: certBase64 } : {}),
   } : undefined;
 
   // ── Resolve initial URL ─────────────────────────────────
@@ -304,13 +327,41 @@ export default function PlayerScreen() {
 
       const { url, headers } = await resolveStreamUrl(ch.url, ch.headers ?? {});
       const src: Record<string, unknown> = { uri: url, headers };
-      if (ch.drmType) {
-        src.drm = { type: ch.drmType, ...(ch.drmLicenseServer ? { licenseServer: ch.drmLicenseServer } : {}) };
+      // Use playlist-level DRM config; fall back to per-channel fields
+      const chPlaylist = playlists.find((p) => p.channels.some((c) => c.id === ch.id));
+      const chDrm = chPlaylist?.drmConfig;
+      const chDrmType = ch.drmType || chDrm?.type;
+      if (chDrmType) {
+        const chLicense = ch.drmLicenseServer || chDrm?.licenseServer;
+        const chCertUrl = ch.drmCertificateUrl || chDrm?.certificateUrl;
+        // Fetch FairPlay certificate if needed
+        let chCertBase64: string | undefined;
+        if (chDrmType === "fairplay" && chCertUrl) {
+          try {
+            const proxyUrl = isNative
+              ? chCertUrl
+              : `/api/proxy/playlist?url=${encodeURIComponent(chCertUrl)}`;
+            const certRes = await fetch(proxyUrl);
+            const certBuf = await certRes.arrayBuffer();
+            const certBytes = new Uint8Array(certBuf);
+            let binary = "";
+            for (let i = 0; i < certBytes.length; i++) binary += String.fromCharCode(certBytes[i]);
+            chCertBase64 = btoa(binary);
+          } catch { /* cert fetch failed — proceed without cert */ }
+        }
+        src.drm = {
+          type: chDrmType,
+          ...(chLicense ? { licenseServer: chLicense } : {}),
+          ...(chDrm?.headers && Object.keys(chDrm.headers).length ? { headers: chDrm.headers } : {}),
+          ...(chDrmType === "clearkey" && chDrm?.clearKeys && Object.keys(chDrm.clearKeys).length
+            ? { clearKeys: chDrm.clearKeys } : {}),
+          ...(chCertBase64 ? { base64CertificateData: chCertBase64 } : {}),
+        };
       }
       playerRef.current?.replace(src as any);
       revealControls();
     },
-    [displayChannelList, setCtxActiveChannel, revealControls, showPlayerOSD]
+    [displayChannelList, setCtxActiveChannel, revealControls, showPlayerOSD, playlists, isNative]
   );
 
   // Show OSD on initial load
