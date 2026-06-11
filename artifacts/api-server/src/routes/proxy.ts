@@ -1,4 +1,5 @@
 import { readFileSync } from "fs";
+import { gunzipSync } from "zlib";
 import path from "path";
 import { Router } from "express";
 import { logger } from "../lib/logger";
@@ -72,15 +73,34 @@ router.get("/proxy/playlist", async (req, res) => {
       return;
     }
 
-    const contentType = response.headers.get("content-type") ?? "text/plain";
-    const text = await response.text();
+    const contentType = response.headers.get("content-type") ?? "";
 
-    if (text.length > MAX_CONTENT_LENGTH) {
+    // Many EPG sources are distributed as gzipped XML (.xml.gz).
+    // The upstream server may serve them as application/gzip (or similar)
+    // without Content-Encoding, so Node fetch won't auto-decompress.
+    // Detect by magic bytes (1f 8b) or content-type/URL so we can gunzip.
+    const rawBuf = Buffer.from(await response.arrayBuffer());
+
+    if (rawBuf.byteLength > MAX_CONTENT_LENGTH) {
       res.status(413).json({ error: "Playlist too large" });
       return;
     }
 
-    res.setHeader("Content-Type", contentType.startsWith("text/") ? contentType : "text/plain; charset=utf-8");
+    const isGzip =
+      contentType.includes("gzip") ||
+      contentType.includes("x-gzip") ||
+      url.toLowerCase().endsWith(".gz") ||
+      (rawBuf[0] === 0x1f && rawBuf[1] === 0x8b);
+
+    let text: string;
+    try {
+      text = isGzip ? gunzipSync(rawBuf).toString("utf-8") : rawBuf.toString("utf-8");
+    } catch {
+      res.status(502).json({ error: "Failed to decompress gzip content" });
+      return;
+    }
+
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
     res.send(text);
   } catch (e: unknown) {

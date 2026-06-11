@@ -20,11 +20,10 @@ interface EPGContextType {
 
 const EPGContext = createContext<EPGContextType | null>(null);
 
-const CACHE_KEY = "@iptv:epg_cache_v1";
+const CACHE_KEY = "@iptv:epg_cache_v2";
 const CACHE_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 interface CacheEntry {
-  url: string;
   timestamp: number;
   programs: EPGMap;
 }
@@ -40,18 +39,41 @@ function buildMap(programs: XMLTVProgram[]): EPGMap {
     if (!map[key]) map[key] = [];
     map[key].push(p);
   }
-  // Sort by start time
   for (const key of Object.keys(map)) {
     map[key].sort((a, b) => a.startTime - b.startTime);
   }
   return map;
 }
 
+/** Merge newMap into existing EPGMap without overwriting existing entries. */
+function mergeMap(existing: EPGMap, incoming: EPGMap): EPGMap {
+  const merged: EPGMap = { ...existing };
+  for (const [key, programs] of Object.entries(incoming)) {
+    if (!merged[key]) {
+      merged[key] = programs;
+    } else {
+      // Combine and deduplicate by startTime, then re-sort.
+      const seen = new Set(merged[key].map((p) => p.startTime));
+      const added = programs.filter((p) => !seen.has(p.startTime));
+      if (added.length > 0) {
+        merged[key] = [...merged[key], ...added].sort((a, b) => a.startTime - b.startTime);
+      }
+    }
+  }
+  return merged;
+}
+
 export function EPGProvider({ children }: { children: React.ReactNode }) {
   const [programs, setPrograms] = useState<EPGMap>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const loadingRef = useRef(false);
+
+  // Track which URLs have already been fetched this session so we never
+  // double-fetch the same source, and don't block other URLs from loading.
+  const loadedUrlsRef = useRef<Set<string>>(new Set());
+  // Count of in-flight requests so we can clear the loading indicator
+  // when all concurrent fetches finish.
+  const inFlightRef = useRef(0);
 
   // Load cached data on startup
   useEffect(() => {
@@ -67,13 +89,17 @@ export function EPGProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadFromUrl = useCallback(async (url: string) => {
-    if (loadingRef.current) return;
-    loadingRef.current = true;
+    // Skip if already loaded or currently loading this exact URL.
+    if (loadedUrlsRef.current.has(url)) return;
+    loadedUrlsRef.current.add(url);
+
+    inFlightRef.current += 1;
     setLoading(true);
     setError(null);
 
     try {
-      // On web, proxy through server to avoid CORS issues
+      // On web, proxy through server to avoid CORS issues.
+      // The playlist proxy also decompresses gzip EPG files automatically.
       const isWeb = typeof document !== "undefined";
       const fetchUrl = isWeb
         ? `/api/proxy/playlist?url=${encodeURIComponent(url)}`
@@ -86,16 +112,22 @@ export function EPGProvider({ children }: { children: React.ReactNode }) {
       }
       const text = await res.text();
       const data = parseXMLTV(text);
-      const map = buildMap(data.programs);
-      setPrograms(map);
+      const incoming = buildMap(data.programs);
 
-      const entry: CacheEntry = { url, timestamp: Date.now(), programs: map };
-      AsyncStorage.setItem(CACHE_KEY, JSON.stringify(entry)).catch(() => {});
+      setPrograms((prev) => {
+        const merged = mergeMap(prev, incoming);
+        // Persist the merged map so the next cold start uses the latest data.
+        const entry: CacheEntry = { timestamp: Date.now(), programs: merged };
+        AsyncStorage.setItem(CACHE_KEY, JSON.stringify(entry)).catch(() => {});
+        return merged;
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load EPG");
+      // Allow a retry next time the effect runs by clearing the URL.
+      loadedUrlsRef.current.delete(url);
     } finally {
-      setLoading(false);
-      loadingRef.current = false;
+      inFlightRef.current -= 1;
+      if (inFlightRef.current === 0) setLoading(false);
     }
   }, []);
 
