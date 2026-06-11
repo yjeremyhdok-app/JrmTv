@@ -9,6 +9,8 @@ interface Props {
   channelIndex: number;
   program: XMLTVProgram | null;
   visible: boolean;
+  playlistName?: string;
+  resolution?: string;
 }
 
 function formatTime(ms: number): string {
@@ -23,7 +25,11 @@ function progressPercent(prog: XMLTVProgram): number {
   return ((now - prog.startTime) / (prog.endTime - prog.startTime)) * 100;
 }
 
-export function ChannelOSD({ channel, channelIndex, program, visible }: Props) {
+const RES_COLORS: Record<string, string> = {
+  "4K": "#8B5CF6", FHD: "#10B981", HD: "#3B82F6", SD: "#6B7280",
+};
+
+export function ChannelOSD({ channel, channelIndex, program, visible, playlistName, resolution }: Props) {
   const opacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(20)).current;
 
@@ -59,8 +65,17 @@ export function ChannelOSD({ channel, channelIndex, program, visible }: Props) {
             </View>
           )}
           <View style={s.channelNameBlock}>
-            <Text style={s.channelName} numberOfLines={1}>{channel.name}</Text>
-            {channel.group ? <Text style={s.groupName} numberOfLines={1}>{channel.group}</Text> : null}
+            <View style={s.nameRow}>
+              <Text style={s.channelName} numberOfLines={1}>{channel.name}</Text>
+              {resolution && (
+                <View style={[s.resBadge, { backgroundColor: (RES_COLORS[resolution.toUpperCase()] ?? RES_COLORS.SD) + "33", borderColor: (RES_COLORS[resolution.toUpperCase()] ?? RES_COLORS.SD) + "88" }]}>
+                  <Text style={[s.resBadgeText, { color: RES_COLORS[resolution.toUpperCase()] ?? RES_COLORS.SD }]}>{resolution.toUpperCase()}</Text>
+                </View>
+              )}
+            </View>
+            {(playlistName || channel.group) ? (
+              <Text style={s.groupName} numberOfLines={1}>{playlistName || channel.group}</Text>
+            ) : null}
           </View>
         </View>
 
@@ -151,12 +166,30 @@ const s = StyleSheet.create({
   },
   channelNameBlock: {
     flex: 1,
-    gap: 1,
+    gap: 2,
+  },
+  nameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "nowrap",
   },
   channelName: {
     fontSize: 18,
     fontWeight: "700",
     color: "#e8edf2",
+    flexShrink: 1,
+  },
+  resBadge: {
+    borderRadius: 5,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  resBadgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 0.5,
   },
   groupName: {
     fontSize: 12,

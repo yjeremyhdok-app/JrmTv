@@ -18,6 +18,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import VideoPlayer, { VideoPlayerRef } from "@/components/VideoPlayer";
+import { ChannelOSD } from "@/components/tivimate/ChannelOSD";
 import { useCurrentChannel } from "@/context/CurrentChannelContext";
 import { useEPG } from "@/context/EPGContext";
 import { usePlaylists } from "@/context/PlaylistContext";
@@ -57,7 +58,7 @@ export default function PlayerScreen() {
     url: string; name: string; logo: string;
     headersJson: string; drmType: string; drmLicense: string;
     drmCert: string; drmHeadersJson: string; clearKeysJson: string;
-    logoOverlaysJson: string;
+    logoOverlaysJson: string; playlistName: string;
   }>();
 
   const colors   = useColors();
@@ -81,8 +82,10 @@ export default function PlayerScreen() {
   // ── Controls UI state ────────────────────────────────────
   const [showControls,    setShowControls]    = useState(true);
   const [showChannelList, setShowChannelList] = useState(false);
+  const [playerOsdVisible, setPlayerOsdVisible] = useState(false);
   const controlsOpacity = useRef(new Animated.Value(1)).current;
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideTimer    = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const osdTimer     = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ── Active channel display (updates on in-player switch) ─
   const [displayName,  setDisplayName]  = useState(params.name  || "Unknown Channel");
@@ -152,7 +155,10 @@ export default function PlayerScreen() {
 
   useEffect(() => {
     scheduleHide();
-    return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
+    return () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      if (osdTimer.current) clearTimeout(osdTimer.current);
+    };
   }, [scheduleHide]);
 
   const revealControls = useCallback(() => {
@@ -181,6 +187,12 @@ export default function PlayerScreen() {
     [resolvedUrl, hasDrm]
   );
 
+  const showPlayerOSD = useCallback(() => {
+    if (osdTimer.current) clearTimeout(osdTimer.current);
+    setPlayerOsdVisible(true);
+    osdTimer.current = setTimeout(() => setPlayerOsdVisible(false), 4500);
+  }, []);
+
   const togglePlayPause = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     if (isPlaying) playerRef.current?.pause(); else playerRef.current?.play();
@@ -195,6 +207,15 @@ export default function PlayerScreen() {
       playerRef.current?.replace({ uri: url, headers, ...(drmOptions ? { drm: drmOptions } : {}) });
     });
   };
+
+  // ── Playlist name for OSD ───────────────────────────────
+  const displayPlaylistName = useMemo(() => {
+    if (!displayId) return params.playlistName || "";
+    for (const pl of playlists) {
+      if (pl.channels.some((c) => c.id === displayId)) return pl.name;
+    }
+    return params.playlistName || "";
+  }, [displayId, playlists, params.playlistName]);
 
   // ── Channel list (context → fallback to all playlists) ──
   const displayChannelList = useMemo((): Channel[] => {
@@ -235,6 +256,7 @@ export default function PlayerScreen() {
       setShowChannelList(false);
       setIsPlaying(false);
       setPlayerError(null);
+      showPlayerOSD();
 
       const { url, headers } = await resolveStreamUrl(ch.url, ch.headers ?? {});
       const src: Record<string, unknown> = { uri: url, headers };
@@ -244,18 +266,23 @@ export default function PlayerScreen() {
       playerRef.current?.replace(src as any);
       revealControls();
     },
-    [displayChannelList, setCtxActiveChannel, revealControls]
+    [displayChannelList, setCtxActiveChannel, revealControls, showPlayerOSD]
   );
 
-  // ── Styles ──────────────────────────────────────────────
-  // On native: fill the full screen. On web: fill 100% width and use aspect ratio height.
-  const videoW: any = isNative ? SCREEN_W : "100%";
-  const videoHeight = isNative ? SCREEN_H : Math.round(Math.min(SCREEN_W, 1280) * 9 / 16);
+  // Show OSD on initial load
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { showPlayerOSD(); }, []);
 
+  // ── Styles ──────────────────────────────────────────────
+  // Native: fill the physical screen. Web: flex:1 so the video fills the entire viewport.
   const s = StyleSheet.create({
     container:     { flex: 1, backgroundColor: "#000" },
-    videoWrapper:  { width: videoW, height: videoHeight, backgroundColor: "#000", position: "relative", overflow: "hidden" },
-    video:         { width: videoW, height: videoHeight },
+    videoWrapper:  isNative
+      ? { width: SCREEN_W, height: SCREEN_H, backgroundColor: "#000", position: "relative", overflow: "hidden" }
+      : { flex: 1, width: "100%" as any, backgroundColor: "#000", position: "relative", overflow: "hidden" },
+    video:         isNative
+      ? { width: SCREEN_W, height: SCREEN_H }
+      : { flex: 1, width: "100%" as any },
     overlay:       { ...StyleSheet.absoluteFillObject, justifyContent: "space-between" },
     topBar:        { paddingTop: isNative ? insets.top + 8 : 14, paddingHorizontal: 16, paddingBottom: 40 },
     topRow:        { flexDirection: "row", alignItems: "center", gap: 10 },
@@ -416,6 +443,16 @@ export default function PlayerScreen() {
             </View>
           </Animated.View>
         )}
+
+        {/* ── Channel switch OSD notification ── */}
+        <ChannelOSD
+          channel={{ id: displayId, name: displayName, logo: displayLogo, group: "", url: "" }}
+          channelIndex={channelNumber}
+          program={currentEPGProgram}
+          visible={playerOsdVisible}
+          playlistName={displayPlaylistName}
+          resolution={resolution}
+        />
       </Pressable>
 
       {/* ── Channel list panel (right side) ─────────────── */}
@@ -481,58 +518,6 @@ export default function PlayerScreen() {
         </View>
       )}
 
-      {/* ── Web / error info panel ──────────────────────── */}
-      {(!isNative || playerError) && (
-        <View style={s.infoPanel}>
-          <Text style={s.infoPanelTitle}>{displayName}</Text>
-          <Text style={s.infoPanelSub}>
-            Live · {streamType}
-            {channelNumber > 0 ? `  ·  CH ${channelNumber}` : ""}
-          </Text>
-          <View style={s.infoBox}>
-            <View style={s.infoRow}>
-              <Text style={s.infoLabel}>Format</Text>
-              <Text style={s.infoValue}>{streamType}</Text>
-            </View>
-            <View style={s.infoRow}>
-              <Text style={s.infoLabel}>Quality</Text>
-              <Text style={s.infoValue}>{resolution}</Text>
-            </View>
-            {channelNumber > 0 && (
-              <View style={s.infoRow}>
-                <Text style={s.infoLabel}>Channel</Text>
-                <Text style={s.infoValue}>#{channelNumber} of {displayChannelList.length}</Text>
-              </View>
-            )}
-            {currentEPGProgram && (
-              <View style={s.infoRow}>
-                <Text style={s.infoLabel}>On now</Text>
-                <Text style={s.infoValue} numberOfLines={2}>{currentEPGProgram.title}</Text>
-              </View>
-            )}
-            {hasDrm && (
-              <View style={s.infoRow}>
-                <Text style={s.infoLabel}>DRM</Text>
-                <Text style={s.infoValue}>{params.drmType?.toUpperCase()}</Text>
-              </View>
-            )}
-            <View style={[s.infoRow, s.infoRowLast]}>
-              <Text style={s.infoLabel}>URL</Text>
-              <Text style={s.infoValue} numberOfLines={2}>{resolvedUrl || rawUrl}</Text>
-            </View>
-          </View>
-          {hasDrm && (
-            <View style={s.noteBox}>
-              <Feather name="shield" size={15} color={colors.warning} />
-              <Text style={s.noteText}>
-                {params.drmType === "clearkey"
-                  ? "ClearKey cần custom build để hoạt động đầy đủ."
-                  : `${params.drmType?.toUpperCase()} DRM cần custom development build.`}
-              </Text>
-            </View>
-          )}
-        </View>
-      )}
     </View>
   );
 }

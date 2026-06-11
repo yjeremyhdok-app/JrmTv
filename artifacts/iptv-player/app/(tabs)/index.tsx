@@ -21,7 +21,6 @@ import { AddPlaylistSheet } from "@/components/AddPlaylistSheet";
 import { DrmConfigSheet } from "@/components/DrmConfigSheet";
 import { PlaylistCard } from "@/components/PlaylistCard";
 import VideoPlayer, { VideoPlayerRef } from "@/components/VideoPlayer";
-import { ChannelOSD } from "@/components/tivimate/ChannelOSD";
 import { EPGGrid } from "@/components/tivimate/EPGGrid";
 import { GroupPanel, GroupSelection } from "@/components/tivimate/GroupPanel";
 import { LeftSidebar, SidebarSection } from "@/components/tivimate/LeftSidebar";
@@ -231,11 +230,9 @@ function TiviMateScreen() {
 
   const [activeSection, setActiveSection] = useState<SidebarSection>("tv");
   const [selectedGroup, setSelectedGroup] = useState<GroupSelection>({ playlistId: null, group: "all" });
-  const [osdVisible, setOsdVisible] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [drmPlaylist, setDrmPlaylist] = useState<Playlist | null>(null);
 
-  const osdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const miniPlayerRef = useRef<VideoPlayerRef | null>(null);
 
   // Auto-load EPG from manually-added EPG sources
@@ -271,28 +268,13 @@ function TiviMateScreen() {
     return list.find((p) => p.startTime <= now && p.endTime > now) ?? null;
   }, [currentChannel, programs]);
 
-  // Channel index in list
-  const currentChannelIndex = useMemo(() => {
-    if (!currentChannel) return 0;
-    const idx = filteredChannels.findIndex((c) => c.id === currentChannel.id);
-    return idx >= 0 ? idx + 1 : 0;
-  }, [currentChannel, filteredChannels]);
-
-  // Show OSD toast helper
-  const showOSD = useCallback(() => {
-    setOsdVisible(true);
-    if (osdTimer.current) clearTimeout(osdTimer.current);
-    osdTimer.current = setTimeout(() => setOsdVisible(false), 4000);
-  }, []);
-
   // Channel press → play inline in mini player (no fullscreen navigation)
   const handleChannelPress = useCallback(
     (channel: Channel) => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setActiveChannel(channel, filteredChannels);
-      showOSD();
     },
-    [filteredChannels, setActiveChannel, showOSD]
+    [filteredChannels, setActiveChannel]
   );
 
   // Expand mini player → fullscreen player
@@ -307,6 +289,8 @@ function TiviMateScreen() {
         return { imageUrl: logo.imageUrl, corner: o.corner, size: logo.size ?? 1 };
       })
       .filter(Boolean);
+    // Look up the playlist name for this channel
+    const playlist = playlists.find((p) => p.channels.some((c) => c.id === currentChannel.id));
     router.push({
       pathname: "/player",
       params: {
@@ -317,9 +301,10 @@ function TiviMateScreen() {
         drmType: currentChannel.drmType ?? "",
         drmLicense: currentChannel.drmLicenseServer ?? "",
         logoOverlaysJson: resolvedOverlays.length ? JSON.stringify(resolvedOverlays) : "",
+        playlistName: playlist?.name ?? "",
       },
     });
-  }, [currentChannel, getLogoById]);
+  }, [currentChannel, getLogoById, playlists]);
 
   const handleSectionChange = useCallback((section: SidebarSection) => {
     if (section === "settings") { router.navigate("/(tabs)/settings"); return; }
@@ -368,8 +353,6 @@ function TiviMateScreen() {
           />
         )}
 
-        {/* OSD inside main area so it doesn't overlap the sidebars */}
-        <ChannelOSD channel={currentChannel} channelIndex={currentChannelIndex} program={currentProgram} visible={osdVisible} />
       </View>
 
       <AddPlaylistSheet visible={showAdd} onClose={() => setShowAdd(false)} onAddUrl={addPlaylistFromUrl} onAddContent={addPlaylistFromContent} loading={loading} />
