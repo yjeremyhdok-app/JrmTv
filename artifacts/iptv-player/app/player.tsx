@@ -248,12 +248,14 @@ export default function PlayerScreen() {
   );
 
   // ── Styles ──────────────────────────────────────────────
-  const videoHeight = isNative ? SCREEN_H : Math.min(SCREEN_W * 9 / 16, 420);
+  // On native: fill the full screen. On web: fill 100% width and use aspect ratio height.
+  const videoW: any = isNative ? SCREEN_W : "100%";
+  const videoHeight = isNative ? SCREEN_H : Math.round(Math.min(SCREEN_W, 1280) * 9 / 16);
 
   const s = StyleSheet.create({
     container:     { flex: 1, backgroundColor: "#000" },
-    videoWrapper:  { width: SCREEN_W, height: videoHeight, backgroundColor: "#000", position: "relative", overflow: "hidden" },
-    video:         { width: SCREEN_W, height: videoHeight },
+    videoWrapper:  { width: videoW, height: videoHeight, backgroundColor: "#000", position: "relative", overflow: "hidden" },
+    video:         { width: videoW, height: videoHeight },
     overlay:       { ...StyleSheet.absoluteFillObject, justifyContent: "space-between" },
     topBar:        { paddingTop: isNative ? insets.top + 8 : 14, paddingHorizontal: 16, paddingBottom: 40 },
     topRow:        { flexDirection: "row", alignItems: "center", gap: 10 },

@@ -29,6 +29,7 @@ import { useAppSettings } from "@/context/AppSettingsContext";
 import { useCurrentChannel } from "@/context/CurrentChannelContext";
 import { useEPG } from "@/context/EPGContext";
 import { usePlaylists } from "@/context/PlaylistContext";
+import { useLogos } from "@/context/LogoContext";
 import { useColors } from "@/hooks/useColors";
 import { Channel, Playlist } from "@/utils/parsers";
 import { resolveStreamUrl } from "@/utils/streamResolver";
@@ -225,6 +226,7 @@ function TiviMateScreen() {
   const { playlists, addPlaylistFromUrl, addPlaylistFromContent, updatePlaylistDrm, loading } = usePlaylists();
   const { programs, loadFromUrl } = useEPG();
   const { currentChannel, channelList, setActiveChannel } = useCurrentChannel();
+  const { getLogoById } = useLogos();
   const insets = useSafeAreaInsets();
 
   const [activeSection, setActiveSection] = useState<SidebarSection>("tv");
@@ -297,6 +299,14 @@ function TiviMateScreen() {
   const handleExpandPlayer = useCallback(() => {
     if (!currentChannel) return;
     miniPlayerRef.current?.pause();
+    // Resolve logo overlays: convert logoId references to actual imageUrl + corner
+    const resolvedOverlays = (currentChannel.logoOverlays ?? [])
+      .map((o) => {
+        const logo = getLogoById(o.logoId);
+        if (!logo) return null;
+        return { imageUrl: logo.imageUrl, corner: o.corner, size: logo.size ?? 1 };
+      })
+      .filter(Boolean);
     router.push({
       pathname: "/player",
       params: {
@@ -306,9 +316,10 @@ function TiviMateScreen() {
         headersJson: currentChannel.headers ? JSON.stringify(currentChannel.headers) : "",
         drmType: currentChannel.drmType ?? "",
         drmLicense: currentChannel.drmLicenseServer ?? "",
+        logoOverlaysJson: resolvedOverlays.length ? JSON.stringify(resolvedOverlays) : "",
       },
     });
-  }, [currentChannel]);
+  }, [currentChannel, getLogoById]);
 
   const handleSectionChange = useCallback((section: SidebarSection) => {
     if (section === "settings") { router.navigate("/(tabs)/settings"); return; }
@@ -356,9 +367,10 @@ function TiviMateScreen() {
             onChannelPress={(ch) => { setActiveSection("tv"); handleChannelPress(ch); }}
           />
         )}
-      </View>
 
-      <ChannelOSD channel={currentChannel} channelIndex={currentChannelIndex} program={currentProgram} visible={osdVisible} />
+        {/* OSD inside main area so it doesn't overlap the sidebars */}
+        <ChannelOSD channel={currentChannel} channelIndex={currentChannelIndex} program={currentProgram} visible={osdVisible} />
+      </View>
 
       <AddPlaylistSheet visible={showAdd} onClose={() => setShowAdd(false)} onAddUrl={addPlaylistFromUrl} onAddContent={addPlaylistFromContent} loading={loading} />
       <DrmConfigSheet visible={!!drmPlaylist} onClose={() => setDrmPlaylist(null)} playlist={drmPlaylist}
@@ -448,7 +460,9 @@ export default function MainScreen() {
 /* ─── Styles ─────────────────────────────────────────────── */
 const tv = StyleSheet.create({
   root: { flex: 1, flexDirection: "row", backgroundColor: "#0b0c15" },
-  main: { flex: 1, backgroundColor: "#0b0c15", overflow: "hidden" },
+  // No overflow:hidden here — the EPGGrid manages its own overflow.
+  // Removing it allows the absolute-positioned ChannelOSD to render correctly.
+  main: { flex: 1, backgroundColor: "#0b0c15", position: "relative" },
 });
 
 const mps = StyleSheet.create({

@@ -139,6 +139,32 @@ function TimeRulerContent({ midnight, currentX }: { midnight: number; currentX: 
   );
 }
 
+/* ─── Safe logo image: shows text fallback on CORS / broken URL ─ */
+function ChannelLogoImage({
+  uri,
+  name,
+}: {
+  uri: string;
+  name: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (!uri || failed) {
+    return (
+      <View style={ch.logoFallback}>
+        <Text style={ch.logoText}>{name.slice(0, 2).toUpperCase()}</Text>
+      </View>
+    );
+  }
+  return (
+    <Image
+      source={{ uri }}
+      style={ch.logo}
+      contentFit="contain"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 /* ─── Channel info cell ──────────────────────────────────── */
 function ChannelCell({
   channel,
@@ -160,13 +186,7 @@ function ChannelCell({
       activeOpacity={0.7}
     >
       <Text style={ch.num}>{index + 1}</Text>
-      {channel.logo ? (
-        <Image source={{ uri: channel.logo }} style={ch.logo} contentFit="contain" />
-      ) : (
-        <View style={ch.logoFallback}>
-          <Text style={ch.logoText}>{channel.name.slice(0, 2).toUpperCase()}</Text>
-        </View>
-      )}
+      <ChannelLogoImage uri={channel.logo ?? ""} name={channel.name} />
       <View style={ch.nameWrap}>
         <Text style={[ch.name, isPlaying && { color: "#e8edf2" }]} numberOfLines={2}>
           {channel.name}
