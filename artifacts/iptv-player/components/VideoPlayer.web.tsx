@@ -203,6 +203,28 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
     } catch (e: unknown) {
       const err = e as { code?: number; message?: string; data?: unknown[] } | null;
 
+      // iOS + ClearKey DRM + error 3016 (EME not available):
+      // Best-effort: try loading the stream WITHOUT DRM config. Some IPTV
+      // streams advertise ClearKey in the manifest but the content is also
+      // reachable unencrypted (server doesn't enforce key usage). If that
+      // also fails, Shaka will throw again and we surface the friendly msg.
+      if (isIOS && hasDrm && err?.code === 3016) {
+        try {
+          player.configure({ drm: { clearKeys: {} } });
+          await player.load(uri);
+          await el?.play().catch(() => {});
+          return; // stream playable without EME — we're done
+        } catch {
+          // Still failed — fall through to show the friendly error below.
+        }
+        onStatusRef.current?.(
+          "error",
+          "DRM not supported on iOS Safari (requires FairPlay). Use a desktop browser."
+        );
+        onPlayingRef.current?.(false);
+        return;
+      }
+
       // iOS + no DRM: Shaka failed (DASH on iOS, proxy issue, etc.).
       // Fall back to native <video>. HLS will play; DASH won't but there
       // is nothing better we can do.
@@ -308,6 +330,18 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
           const code = event.detail?.code ?? "?";
           const msg = event.detail?.message ?? "Playback error";
           onPlayingRef.current?.(false);
+          // 3016 = REQUESTED_KEY_SYSTEM_CONFIG_UNAVAILABLE.
+          // iOS Safari only supports FairPlay — ClearKey/Widevine/PlayReady
+          // EME are not available. Surface a clear message instead of the
+          // opaque "Shaka Error 3016".
+          const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+          if (code === 3016 && isIOS) {
+            onStatusRef.current?.(
+              "error",
+              "DRM not supported on iOS Safari (requires FairPlay). Use a desktop browser."
+            );
+            return;
+          }
           onStatusRef.current?.("error", `${msg} (code ${code})`);
         }
       );
