@@ -189,6 +189,9 @@ router.get("/proxy/stream", async (req, res) => {
       ct.toLowerCase().includes("x-mpegurl") ||
       /\.m3u8?(\?|$)/i.test(url);
 
+    // Expose the real upstream URL so Shaka Player can resolve relative URLs.
+    res.setHeader("Access-Control-Expose-Headers", "X-Original-URL");
+    res.setHeader("X-Original-URL", upstream.url || url);
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store");
 

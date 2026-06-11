@@ -1,8 +1,15 @@
 /**
- * Web video player — uses HTML5 <video> with EME ClearKey support.
- * - ClearKey inline (kid→key map): keys provided directly from config
- * - ClearKey license server: POST to server, proxied through /api/proxy/license
- * - CORS for streams: all URLs go through /api/proxy/stream (see streamResolver.ts)
+ * Web video player — Shaka Player for DASH + HLS + EME ClearKey.
+ *
+ * Architecture:
+ *   - Shaka handles DASH/HLS manifest parsing, segment fetching, and ClearKey EME.
+ *   - A network request filter proxies all external URLs through /api/proxy/stream
+ *     (resolves CORS and forwards auth headers).
+ *   - A response filter sets response.uri to the original upstream URL (via the
+ *     X-Original-URL header set by the proxy) so Shaka resolves relative segment
+ *     URLs against the correct base.
+ *   - ClearKey inline keys → player.configure({ drm: { clearKeys } })
+ *   - ClearKey license server → proxied through /api/proxy/license
  */
 import React, {
   forwardRef,
@@ -45,162 +52,179 @@ interface Props {
   onStatus?: (status: "loading" | "ready" | "error", errorMsg?: string) => void;
 }
 
-// ── ClearKey EME helpers ────────────────────────────────────────────────────
-
-/** hex string → base64url (for building ClearKey license response) */
-function hexToBase64Url(hex: string): string {
-  let binary = "";
-  for (let i = 0; i < hex.length; i += 2) {
-    binary += String.fromCharCode(parseInt(hex.substring(i, i + 2), 16));
+// Shaka is required lazily so it only loads in the web bundle.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let _shaka: any = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function getShaka(): any {
+  if (!_shaka) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    _shaka = require("shaka-player");
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+  return _shaka;
 }
-
-/** base64url → hex string (for looking up KIDs in clearKeys map) */
-function b64urlToHex(b64url: string): string {
-  const std = b64url.replace(/-/g, "+").replace(/_/g, "/");
-  const padded = std + "=".repeat((4 - (std.length % 4)) % 4);
-  const binary = atob(padded);
-  let hex = "";
-  for (let i = 0; i < binary.length; i++) {
-    hex += binary.charCodeAt(i).toString(16).padStart(2, "0");
-  }
-  return hex;
-}
-
-/**
- * Set up ClearKey EME on a video element.
- * Returns a cleanup function (removes the encrypted listener).
- */
-function setupClearKeyEME(
-  el: HTMLVideoElement,
-  drmRef: React.MutableRefObject<DrmOptions | null>
-): (() => void) | null {
-  if (
-    !("requestMediaKeySystemAccess" in navigator) ||
-    typeof (navigator as Navigator).requestMediaKeySystemAccess !== "function"
-  ) {
-    return null;
-  }
-
-  let cancelled = false;
-  let encryptedHandler: ((e: Event) => void) | null = null;
-
-  (navigator as Navigator)
-    .requestMediaKeySystemAccess("org.w3.clearkey", [
-      {
-        initDataTypes: ["keyids", "cenc"],
-        videoCapabilities: [
-          { contentType: 'video/mp4; codecs="avc1.42E01E"' },
-          { contentType: 'video/mp4; codecs="avc1.64001f"' },
-          { contentType: 'video/mp4; codecs="avc1.640028"' },
-          { contentType: 'video/webm; codecs="vp8"' },
-        ],
-        audioCapabilities: [
-          { contentType: 'audio/mp4; codecs="mp4a.40.2"' },
-          { contentType: 'audio/webm; codecs="opus"' },
-        ],
-      },
-    ])
-    .then(async (access) => {
-      if (cancelled) return;
-      const mediaKeys = await access.createMediaKeys();
-      if (cancelled) return;
-      await el.setMediaKeys(mediaKeys);
-      if (cancelled) return;
-
-      encryptedHandler = async (rawEvent: Event) => {
-        const event = rawEvent as MediaEncryptedEvent;
-        const drm = drmRef.current;
-        if (!drm || drm.type !== "clearkey") return;
-
-        const session = mediaKeys.createSession();
-        try {
-          if (!event.initData) return;
-          await session.generateRequest(event.initDataType, event.initData);
-        } catch {
-          return;
-        }
-
-        session.addEventListener("message", async (msgEvent) => {
-          // msgEvent.message is the license request bytes (JSON for ClearKey)
-          try {
-            if (drm.clearKeys && Object.keys(drm.clearKeys).length > 0) {
-              // ── Inline keys ────────────────────────────────────────────────
-              let kids: string[] = [];
-              try {
-                const req = JSON.parse(
-                  new TextDecoder().decode(msgEvent.message)
-                ) as { kids?: string[] };
-                kids = req.kids ?? [];
-              } catch {
-                return;
-              }
-
-              const keys = kids.flatMap((b64Kid) => {
-                const hexKid = b64urlToHex(b64Kid);
-                const hexKey =
-                  drm.clearKeys![hexKid] ??
-                  drm.clearKeys![hexKid.toLowerCase()];
-                if (!hexKey) return [];
-                return [{ kty: "oct" as const, kid: b64Kid, k: hexToBase64Url(hexKey) }];
-              });
-
-              if (keys.length === 0) return;
-              const license = JSON.stringify({ keys, type: "temporary" });
-              await session.update(new TextEncoder().encode(license));
-            } else if (drm.licenseServer) {
-              // ── License server (proxied to avoid CORS) ─────────────────────
-              const proxyUrl = `/api/proxy/license?server=${encodeURIComponent(drm.licenseServer)}&h=${encodeURIComponent(JSON.stringify(drm.headers ?? {}))}`;
-              const resp = await fetch(proxyUrl, {
-                method: "POST",
-                headers: { "Content-Type": "application/octet-stream" },
-                body: msgEvent.message,
-              });
-              if (resp.ok) {
-                const licenseData = await resp.arrayBuffer();
-                await session.update(new Uint8Array(licenseData));
-              }
-            }
-          } catch {
-            /* ignore key provision errors */
-          }
-        });
-      };
-
-      el.addEventListener("encrypted", encryptedHandler);
-    })
-    .catch(() => {
-      /* ClearKey EME not available in this browser — silent fail */
-    });
-
-  return () => {
-    cancelled = true;
-    if (encryptedHandler) el.removeEventListener("encrypted", encryptedHandler);
-  };
-}
-
-// ── Component ───────────────────────────────────────────────────────────────
 
 const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
   { source, style, onPlaying, onStatus },
   ref
 ) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const playerRef = useRef<any>(null);
   const drmRef = useRef<DrmOptions | null>(null);
-  const emeCleanupRef = useRef<(() => void) | null>(null);
+  const customHeadersRef = useRef<Record<string, string>>({});
+  const sourceRef = useRef(source);
 
-  // Keep DRM config in sync with source prop
+  const onStatusRef = useRef(onStatus);
+  const onPlayingRef = useRef(onPlaying);
+  useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
+  useEffect(() => { onPlayingRef.current = onPlaying; }, [onPlaying]);
+
+  // Keep sourceRef, drmRef, customHeadersRef in sync with props (runs before
+  // source-URI effects below, because useEffect order = declaration order).
   useEffect(() => {
-    const drm = (source?.drm as DrmOptions | undefined) ?? null;
-    drmRef.current = drm;
+    sourceRef.current = source;
+    drmRef.current = (source?.drm as DrmOptions | undefined) ?? null;
+    customHeadersRef.current = {
+      ...(source?.headers ?? {}),
+      ...(source?.drm?.headers ?? {}),
+    };
   }, [source]);
 
-  // Set up EME once when the video element mounts (if ClearKey DRM is needed)
-  const initEME = useCallback((el: HTMLVideoElement) => {
-    emeCleanupRef.current?.();
-    emeCleanupRef.current = setupClearKeyEME(el, drmRef);
+  // Load a stream URI into Shaka.
+  const loadStream = useCallback(async (uri: string) => {
+    const player = playerRef.current;
+    if (!player || !uri) return;
+
+    const drm = drmRef.current;
+    const hasInlineKeys =
+      drm?.type === "clearkey" &&
+      drm.clearKeys &&
+      Object.keys(drm.clearKeys).length > 0;
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const drmCfg: Record<string, any> = {
+      clearKeys: hasInlineKeys ? drm!.clearKeys! : {},
+    };
+    if (drm?.type === "clearkey" && drm.licenseServer) {
+      drmCfg.servers = { "org.w3.clearkey": drm.licenseServer };
+    }
+
+    player.configure({ drm: drmCfg });
+
+    try {
+      onStatusRef.current?.("loading");
+      await player.load(uri);
+      await videoRef.current?.play().catch(() => {});
+    } catch (e: unknown) {
+      const err = e as { code?: number; message?: string } | null;
+      const msg = `Load failed${err?.code != null ? ` (code ${err.code})` : ""}${err?.message ? `: ${err.message}` : ""}`;
+      onStatusRef.current?.("error", msg);
+      onPlayingRef.current?.(false);
+    }
   }, []);
+
+  // Initialise Shaka Player once, when the component mounts.
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+
+    const shaka = getShaka();
+    let active = true;
+
+    (async () => {
+      shaka.polyfill.installAll();
+
+      if (!shaka.Player.isBrowserSupported()) {
+        // Fallback for unsupported browsers: native <video> (HLS only on Safari).
+        const uri = sourceRef.current?.uri ?? "";
+        if (uri) { el.src = uri; el.load(); el.play().catch(() => {}); }
+        return;
+      }
+
+      const player = new shaka.Player();
+      await player.attach(el);
+      if (!active) { player.destroy().catch(() => {}); return; }
+      playerRef.current = player;
+
+      const net = player.getNetworkingEngine();
+      const RequestType = shaka.net.NetworkingEngine.RequestType;
+
+      // ── Request filter: proxy every external URL ──────────────────────────
+      net.registerRequestFilter(
+        (type: number, request: { uris: string[] }) => {
+          for (let i = 0; i < request.uris.length; i++) {
+            const uri = request.uris[i];
+            if (
+              !uri ||
+              uri.startsWith("/") ||
+              uri.startsWith(window.location.origin)
+            ) continue;
+
+            const h = customHeadersRef.current;
+            const hParam =
+              Object.keys(h).length > 0
+                ? `&h=${encodeURIComponent(JSON.stringify(h))}`
+                : "";
+
+            if (type === RequestType.LICENSE) {
+              // License requests → license proxy (POST-capable)
+              request.uris[i] =
+                `/api/proxy/license?server=${encodeURIComponent(uri)}${hParam}`;
+            } else {
+              // Manifest + segment requests → stream proxy
+              request.uris[i] =
+                `/api/proxy/stream?url=${encodeURIComponent(uri)}${hParam}`;
+            }
+          }
+        }
+      );
+
+      // ── Response filter: restore original URL for relative-URL resolution ─
+      net.registerResponseFilter(
+        (
+          _type: number,
+          response: { headers: Record<string, string>; uri: string }
+        ) => {
+          const orig = response.headers?.["x-original-url"];
+          if (orig) response.uri = orig;
+        }
+      );
+
+      // ── Error events ──────────────────────────────────────────────────────
+      player.addEventListener(
+        "error",
+        (event: { detail?: { code?: number; message?: string } }) => {
+          const code = event.detail?.code ?? "?";
+          const msg = event.detail?.message ?? "Playback error";
+          onPlayingRef.current?.(false);
+          onStatusRef.current?.("error", `${msg} (code ${code})`);
+        }
+      );
+
+      // Load the source that was set before the player was ready.
+      const src = sourceRef.current;
+      if (src?.uri) await loadStream(src.uri);
+    })().catch((e: unknown) => {
+      if (active)
+        onStatusRef.current?.("error", `Player init failed: ${String(e)}`);
+    });
+
+    return () => {
+      active = false;
+      const p = playerRef.current;
+      playerRef.current = null;
+      p?.destroy().catch(() => {});
+    };
+  }, [loadStream]);
+
+  // Re-load when the stream URI changes after initial mount.
+  useEffect(() => {
+    if (source?.uri && playerRef.current) {
+      loadStream(source.uri);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source?.uri]);
 
   useImperativeHandle(ref, () => ({
     play: () => {
@@ -210,35 +234,15 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
       videoRef.current?.pause();
     },
     replace: (src) => {
-      // Update DRM ref so encrypted event handler uses the new config
       drmRef.current = src.drm ?? null;
-      const el = videoRef.current;
-      if (!el) return;
-      el.src = src.uri ?? "";
-      el.load();
-      el.play().catch(() => {});
+      customHeadersRef.current = {
+        ...(src.headers ?? {}),
+        ...(src.drm?.headers ?? {}),
+      };
+      if (src.uri) loadStream(src.uri);
     },
   }));
 
-  // Attach/update source
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    const uri = source?.uri ?? "";
-    if (!uri) return;
-    el.src = uri;
-    el.load();
-    el.play().catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source?.uri]);
-
-  // Wire up events
-  const onStatusRef = useRef(onStatus);
-  const onPlayingRef = useRef(onPlaying);
-  useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
-  useEffect(() => { onPlayingRef.current = onPlaying; }, [onPlaying]);
-
-  // Build inline style
   const flatStyle: React.CSSProperties = {
     width: "100%",
     height: "100%",
@@ -252,9 +256,11 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
 
   return React.createElement("video", {
     ref: (el: HTMLVideoElement | null) => {
+      if (el === videoRef.current) return;
       videoRef.current = el;
       if (!el) return;
 
+      // Wire up HTML5 media events (once, when element first mounts).
       el.addEventListener("playing", () => onPlayingRef.current?.(true));
       el.addEventListener("pause",   () => onPlayingRef.current?.(false));
       el.addEventListener("ended",   () => onPlayingRef.current?.(false));
@@ -262,15 +268,11 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
       el.addEventListener("canplay", () => onStatusRef.current?.("ready"));
       el.addEventListener("error", () => {
         const code = el.error?.code;
-        const msg  = el.error?.message || "Stream failed to load";
+        const msg = el.error?.message || "Stream failed to load";
         onPlayingRef.current?.(false);
         onStatusRef.current?.("error", `${msg} (code ${code})`);
       });
-
-      // Set up ClearKey EME — must happen after element is in DOM
-      initEME(el);
     },
-    src:         source?.uri ?? "",
     autoPlay:    true,
     playsInline: true,
     controls:    false,

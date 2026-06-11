@@ -98,35 +98,56 @@ export function normalizeClearKeys(
 }
 
 /**
- * Parse a ClearKey JSON string and return normalized hex kid→key map.
+ * Parse a ClearKey string and return normalized hex kid→key map.
  * Accepts:
- *   1. Plain map:  { "kid": "key", ... }
- *   2. EME/CPIX license response: { "keys": [{ "kty":"oct","kid":"...","k":"..." }] }
+ *   1. EME/CPIX license response: { "keys": [{ "kty":"oct","kid":"<b64url>","k":"<b64url>" }] }
+ *   2. Plain JSON map:  { "<kid>": "<key>", ... }
+ *   3. KODI hex-pair format: "<hexKid>:<hexKey>" (comma or semicolon-separated for multiple)
  */
-export function parseClearKeyJson(json: string): Record<string, string> | null {
-  try {
-    const obj = JSON.parse(json);
+export function parseClearKeyJson(input: string): Record<string, string> | null {
+  const s = input.trim();
 
-    // EME/CPIX response format: { keys: [{ kty, kid, k }] }
-    if (Array.isArray(obj.keys)) {
-      const out: Record<string, string> = {};
-      for (const entry of obj.keys as { kid?: string; k?: string }[]) {
-        if (entry.kid && entry.k) {
-          out[normalizeKey(entry.kid)] = normalizeKey(entry.k);
+  // ── Try JSON formats first ──────────────────────────────────────────────
+  if (s.startsWith("{") || s.startsWith("[")) {
+    try {
+      const obj = JSON.parse(s);
+
+      // EME/CPIX response: { keys: [{ kty, kid, k }] }
+      if (Array.isArray(obj.keys)) {
+        const out: Record<string, string> = {};
+        for (const entry of obj.keys as { kid?: string; k?: string }[]) {
+          if (entry.kid && entry.k) {
+            out[normalizeKey(entry.kid)] = normalizeKey(entry.k);
+          }
         }
+        return Object.keys(out).length ? out : null;
       }
-      return Object.keys(out).length ? out : null;
-    }
 
-    // Plain { kid: key } map
-    if (typeof obj === "object" && !Array.isArray(obj)) {
-      return normalizeClearKeys(obj as Record<string, string>);
-    }
-
-    return null;
-  } catch {
-    return null;
+      // Plain { kid: key } map
+      if (typeof obj === "object" && !Array.isArray(obj)) {
+        return normalizeClearKeys(obj as Record<string, string>);
+      }
+    } catch { /* fall through to pair format */ }
   }
+
+  // ── KODI hex-pair format: "hexKid:hexKey[,hexKid:hexKey,...]" ──────────
+  // e.g. "2c24f672f7715433a83953e74ae564b1:10a63f9f2ccd81dfc4a05263c2fd1575"
+  if (s.includes(":")) {
+    const pairs = s.split(/[,;]+/);
+    const out: Record<string, string> = {};
+    for (const pair of pairs) {
+      const colonIdx = pair.lastIndexOf(":");
+      if (colonIdx <= 0) continue;
+      const kid = pair.slice(0, colonIdx).trim();
+      const key = pair.slice(colonIdx + 1).trim();
+      if (kid && key) {
+        out[normalizeKey(kid)] = normalizeKey(key);
+      }
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  return null;
 }
 
 /**
