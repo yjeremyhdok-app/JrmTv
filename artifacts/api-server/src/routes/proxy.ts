@@ -195,14 +195,25 @@ router.get("/proxy/stream", async (req, res) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
+  // Forward Range header so Shaka can do byte-range requests for init
+  // segments and seeking without re-fetching the whole resource.
+  const upstreamHeaders: Record<string, string> = {
+    "User-Agent": DEFAULT_UA,
+    ...customHeaders,
+  };
+  if (req.headers["range"]) {
+    upstreamHeaders["Range"] = req.headers["range"] as string;
+  }
+
   try {
     const upstream = await fetch(url, {
-      headers: { "User-Agent": DEFAULT_UA, ...customHeaders },
+      headers: upstreamHeaders,
       signal: controller.signal,
       redirect: "follow",
     });
 
-    if (!upstream.ok) {
+    // 206 Partial Content is valid for range requests; only fail on errors.
+    if (!upstream.ok && upstream.status !== 206) {
       res.status(upstream.status).json({ error: `Upstream returned HTTP ${upstream.status}` });
       return;
     }
@@ -233,24 +244,43 @@ router.get("/proxy/stream", async (req, res) => {
       return;
     }
 
-    // Non-HLS (DASH MPD, fMP4 init/segments, keys, etc.)
+    // Non-HLS (DASH MPD, fMP4 init/segments, TS segments, keys, etc.)
     // Expose the original URL so Shaka can resolve relative segment URLs in
     // DASH manifests against the correct upstream base before the request
     // filter converts them back to proxy paths.
     res.setHeader("Access-Control-Expose-Headers", "X-Original-URL");
     res.setHeader("X-Original-URL", upstream.url || url);
 
-    // Binary content — forward as-is
+    // Forward range-response headers so the browser/Shaka know the byte
+    // boundaries it received.
     const cl = upstream.headers.get("content-length");
     if (cl) res.setHeader("Content-Length", cl);
+    const cr = upstream.headers.get("content-range");
+    if (cr) res.setHeader("Content-Range", cr);
+    const ar = upstream.headers.get("accept-ranges");
+    if (ar) res.setHeader("Accept-Ranges", ar);
     res.setHeader("Content-Type", ct || "application/octet-stream");
+    res.status(upstream.status);
 
-    const buf = await upstream.arrayBuffer();
-    if (buf.byteLength > MAX_CONTENT_LENGTH) {
-      res.status(413).json({ error: "Segment too large" });
-      return;
+    if (!upstream.body) { res.end(); return; }
+
+    // ── Stream-pipe: forward bytes as they arrive, no full-buffer wait ─────
+    // Previously we did `await arrayBuffer()` which forced the browser to
+    // wait for the ENTIRE segment to download before receiving byte 1.
+    // Piping cuts first-byte latency to just the upstream round-trip.
+    const reader = upstream.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        // Honour backpressure: if the socket buffer is full, wait for drain.
+        if (!res.write(value)) {
+          await new Promise<void>((resolve) => res.once("drain", resolve));
+        }
+      }
+    } finally {
+      res.end();
     }
-    res.send(Buffer.from(buf));
   } catch (e: unknown) {
     const isAbort = e instanceof Error && e.name === "AbortError";
     if (isAbort) {
