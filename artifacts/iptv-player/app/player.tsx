@@ -77,6 +77,9 @@ export default function PlayerScreen() {
   const [resolvedHeaders, setResolvedHeaders] = useState<Record<string, string>>({});
   const [resolving,       setResolving]       = useState(true);
   const [isPlaying,       setIsPlaying]       = useState(false);
+  // streamReady: true once canplay fires. Not reset on waiting/pause, so spinner
+  // doesn't reappear during normal live-stream buffer transitions.
+  const [streamReady,     setStreamReady]     = useState(false);
   const [playerError,     setPlayerError]     = useState<string | null>(null);
 
   // ── Controls UI state ────────────────────────────────────
@@ -188,8 +191,12 @@ export default function PlayerScreen() {
     (status: "loading" | "ready" | "error", errorMsg?: string) => {
       if (status === "ready") {
         setPlayerError(null);
+        // canplay fired → stream has data; mark ready so spinner hides and
+        // won't reappear on every waiting/pause during live-stream buffering.
+        setStreamReady(true);
       } else if (status === "error") {
         const msg = errorMsg || "Stream failed to load";
+        setStreamReady(false);
         if (Platform.OS === "ios" && resolvedUrl?.includes(".mpd")) {
           setPlayerError("DASH (.mpd) không hỗ trợ trên iOS. Cần HLS (.m3u8).");
         } else if (hasDrm && (msg.includes("DRM") || msg.includes("license"))) {
@@ -257,7 +264,7 @@ export default function PlayerScreen() {
     [displayName, resolvedUrl, rawUrl]
   );
   const streamType = detectStreamType(resolvedUrl || rawUrl);
-  const isLoading  = resolving || (!playerError && !isPlaying);
+  const isLoading  = resolving || (!playerError && !streamReady);
 
   // ── In-player channel switching ─────────────────────────
   const switchChannel = useCallback(
@@ -270,6 +277,7 @@ export default function PlayerScreen() {
       setCtxActiveChannel(ch, displayChannelList);
       setShowChannelList(false);
       setIsPlaying(false);
+      setStreamReady(false);
       setPlayerError(null);
       showPlayerOSD();
 
@@ -349,7 +357,7 @@ export default function PlayerScreen() {
 
         {/* Loading */}
         {isLoading && !playerError && (
-          <View style={s.loadingOverlay}>
+          <View style={s.loadingOverlay} pointerEvents="none">
             <ActivityIndicator size="large" color={colors.primary} />
             <Text style={s.loadingText}>{resolving ? "Đang phân giải stream…" : "Đang kết nối…"}</Text>
           </View>
