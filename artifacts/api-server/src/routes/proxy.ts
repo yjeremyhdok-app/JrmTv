@@ -6,6 +6,9 @@ const router = Router();
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_CONTENT_LENGTH = 50 * 1024 * 1024;
 
+const DEFAULT_UA =
+  "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36";
+
 router.get("/proxy/playlist", async (req, res) => {
   const url = req.query["url"] as string | undefined;
   if (!url) {
@@ -68,5 +71,138 @@ router.get("/proxy/playlist", async (req, res) => {
     clearTimeout(timer);
   }
 });
+
+/**
+ * Stream proxy — forwards any HTTP/HTTPS URL with custom headers and rewrites
+ * HLS manifest segment/playlist URLs so they also go through this proxy.
+ *
+ * Query params:
+ *   url  — target URL (required)
+ *   h    — JSON-serialised extra request headers (optional)
+ */
+router.get("/proxy/stream", async (req, res) => {
+  const url = req.query["url"] as string | undefined;
+  const headersParam = req.query["h"] as string | undefined;
+
+  if (!url) {
+    res.status(400).json({ error: "Missing url parameter" });
+    return;
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    res.status(400).json({ error: "Invalid URL" });
+    return;
+  }
+
+  if (!["http:", "https:"].includes(parsedUrl.protocol)) {
+    res.status(400).json({ error: "Only http/https URLs are allowed" });
+    return;
+  }
+
+  let customHeaders: Record<string, string> = {};
+  if (headersParam) {
+    try { customHeaders = JSON.parse(headersParam); } catch { /* ignore malformed */ }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+  try {
+    const upstream = await fetch(url, {
+      headers: { "User-Agent": DEFAULT_UA, ...customHeaders },
+      signal: controller.signal,
+      redirect: "follow",
+    });
+
+    if (!upstream.ok) {
+      res.status(upstream.status).json({ error: `Upstream returned HTTP ${upstream.status}` });
+      return;
+    }
+
+    const ct = upstream.headers.get("content-type") ?? "";
+    const isHls =
+      ct.toLowerCase().includes("mpegurl") ||
+      ct.toLowerCase().includes("x-mpegurl") ||
+      /\.m3u8?(\?|$)/i.test(url);
+
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Cache-Control", "no-store");
+
+    if (isHls) {
+      const text = await upstream.text();
+      if (text.length > MAX_CONTENT_LENGTH) {
+        res.status(413).json({ error: "Manifest too large" });
+        return;
+      }
+      const rewritten = rewriteHlsManifest(text, url, headersParam ?? "");
+      res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+      res.send(rewritten);
+      return;
+    }
+
+    // Binary content — forward as-is (TS segments, fMP4 init, keys, etc.)
+    const cl = upstream.headers.get("content-length");
+    if (cl) res.setHeader("Content-Length", cl);
+    res.setHeader("Content-Type", ct || "application/octet-stream");
+
+    const buf = await upstream.arrayBuffer();
+    if (buf.byteLength > MAX_CONTENT_LENGTH) {
+      res.status(413).json({ error: "Segment too large" });
+      return;
+    }
+    res.send(Buffer.from(buf));
+  } catch (e: unknown) {
+    const isAbort = e instanceof Error && e.name === "AbortError";
+    if (isAbort) {
+      res.status(504).json({ error: "Request timed out" });
+    } else {
+      logger.error({ err: e, url }, "Stream proxy fetch failed");
+      res.status(502).json({ error: "Failed to fetch stream" });
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+/**
+ * Rewrite all URLs inside an HLS playlist to go through /api/proxy/stream.
+ * Handles:
+ *   - Plain URL lines (segments, sub-playlists)
+ *   - URI="..." attributes in EXT-X-KEY, EXT-X-MEDIA, etc.
+ */
+function rewriteHlsManifest(text: string, baseUrl: string, headersParam: string): string {
+  const base = new URL(baseUrl);
+
+  function toProxy(rawUri: string): string {
+    let absolute: string;
+    try {
+      absolute = rawUri.startsWith("http") ? rawUri : new URL(rawUri, base).toString();
+    } catch {
+      return rawUri;
+    }
+    const params = new URLSearchParams({ url: absolute });
+    if (headersParam) params.set("h", headersParam);
+    return `/api/proxy/stream?${params.toString()}`;
+  }
+
+  return text
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+
+      if (trimmed.startsWith("#")) {
+        // Rewrite URI="..." attributes inside directives
+        return line.replace(/URI="([^"]+)"/g, (_, uri: string) => `URI="${toProxy(uri)}"`);
+      }
+
+      // Plain URL line
+      return toProxy(trimmed);
+    })
+    .join("\n");
+}
 
 export default router;
