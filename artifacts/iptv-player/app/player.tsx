@@ -144,14 +144,20 @@ export default function PlayerScreen() {
     ? { uri: resolvedUrl, headers: resolvedHeaders, ...(drmOptions ? { drm: drmOptions } : {}) }
     : null;
 
+  // useNativeDriver is unsupported on web — callbacks silently never fire if true on web
+  const nativeDrv = isNative;
+
   // ── Controls auto-hide ──────────────────────────────────
+  const hideControls = useCallback(() => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    Animated.timing(controlsOpacity, { toValue: 0, duration: 250, useNativeDriver: nativeDrv })
+      .start(({ finished }) => { if (finished) setShowControls(false); });
+  }, [controlsOpacity, nativeDrv]);
+
   const scheduleHide = useCallback(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => {
-      Animated.timing(controlsOpacity, { toValue: 0, duration: 300, useNativeDriver: true })
-        .start(() => setShowControls(false));
-    }, 4000);
-  }, [controlsOpacity]);
+    hideTimer.current = setTimeout(hideControls, 4000);
+  }, [hideControls]);
 
   useEffect(() => {
     scheduleHide();
@@ -164,9 +170,18 @@ export default function PlayerScreen() {
   const revealControls = useCallback(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     setShowControls(true);
-    Animated.timing(controlsOpacity, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+    Animated.timing(controlsOpacity, { toValue: 1, duration: 200, useNativeDriver: nativeDrv }).start();
     scheduleHide();
-  }, [controlsOpacity, scheduleHide]);
+  }, [controlsOpacity, nativeDrv, scheduleHide]);
+
+  // Tap the video: hide if controls are visible, reveal if hidden
+  const toggleControls = useCallback(() => {
+    if (showControls) {
+      hideControls();
+    } else {
+      revealControls();
+    }
+  }, [showControls, hideControls, revealControls]);
 
   const handlePlayingChange = useCallback((playing: boolean) => setIsPlaying(playing), []);
   const handleStatus = useCallback(
@@ -319,7 +334,7 @@ export default function PlayerScreen() {
 
   return (
     <View style={s.container}>
-      <Pressable style={s.videoWrapper} onPress={revealControls}>
+      <Pressable style={s.videoWrapper} onPress={toggleControls}>
         <VideoPlayer ref={playerRef} source={videoSource} style={s.video} onPlaying={handlePlayingChange} onStatus={handleStatus} />
 
         {/* Logo overlays */}
