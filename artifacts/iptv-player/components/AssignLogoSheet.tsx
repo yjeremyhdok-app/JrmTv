@@ -231,7 +231,7 @@ export function AssignLogoSheet({ visible, onClose, logo }: Props) {
     return (
       <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
         <Pressable style={s.backdrop} onPress={onClose}>
-          <View onStartShouldSetResponder={() => true} style={s.sheet}>
+          <Pressable onPress={(e) => e.stopPropagation()} style={s.sheet}>
             <View style={s.handle} />
             <View style={s.header}>
               <View>
@@ -244,7 +244,7 @@ export function AssignLogoSheet({ visible, onClose, logo }: Props) {
               <Feather name="tv" size={36} color={colors.mutedForeground} />
               <Text style={s.noPlaylistsTxt}>Chưa có playlist nào.{"\n"}Thêm playlist trước rồi gán logo.</Text>
             </View>
-          </View>
+          </Pressable>
         </Pressable>
       </Modal>
     );
@@ -253,7 +253,7 @@ export function AssignLogoSheet({ visible, onClose, logo }: Props) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={s.backdrop} onPress={onClose}>
-        <View onStartShouldSetResponder={() => true} style={s.sheet}>
+        <Pressable onPress={(e) => e.stopPropagation()} style={s.sheet}>
             <View style={s.handle} />
 
             {/* Header */}
@@ -345,7 +345,7 @@ export function AssignLogoSheet({ visible, onClose, logo }: Props) {
                 </Text>
               </TouchableOpacity>
             </View>
-        </View>
+        </Pressable>
       </Pressable>
     </Modal>
   );

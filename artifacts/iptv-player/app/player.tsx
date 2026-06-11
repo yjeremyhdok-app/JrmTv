@@ -21,6 +21,7 @@ import VideoPlayer, { VideoPlayerRef } from "@/components/VideoPlayer";
 import { ChannelOSD } from "@/components/tivimate/ChannelOSD";
 import { useCurrentChannel } from "@/context/CurrentChannelContext";
 import { useEPG } from "@/context/EPGContext";
+import { useLogos } from "@/context/LogoContext";
 import { usePlaylists } from "@/context/PlaylistContext";
 import { useColors } from "@/hooks/useColors";
 import { Channel, detectStreamType } from "@/utils/parsers";
@@ -69,6 +70,7 @@ export default function PlayerScreen() {
   const { currentChannel: ctxChannel, channelList: ctxChannelList, setActiveChannel: setCtxActiveChannel } = useCurrentChannel();
   const { programs: epgPrograms } = useEPG();
   const { playlists } = usePlaylists();
+  const { getLogoById } = useLogos();
 
   const playerRef = useRef<VideoPlayerRef>(null);
 
@@ -115,14 +117,33 @@ export default function PlayerScreen() {
     } catch {}
     return {};
   })();
-  const logoOverlays: ResolvedLogoOverlay[] = (() => {
+  // Resolve logo overlays live from playlists so they update when:
+  //   a) the user switches channels inside the player, or
+  //   b) overlays were assigned after this screen was opened (stale params).
+  // Falls back to the initial params for channels not found in playlists.
+  const logoOverlays = useMemo((): ResolvedLogoOverlay[] => {
+    const channelId = displayId || ctxChannel?.id || "";
+    if (channelId) {
+      for (const pl of playlists) {
+        const ch = pl.channels.find((c) => c.id === channelId);
+        if (ch?.logoOverlays?.length) {
+          const out: ResolvedLogoOverlay[] = [];
+          for (const o of ch.logoOverlays) {
+            const logo = getLogoById(o.logoId);
+            if (logo) out.push({ imageUrl: logo.imageUrl, corner: o.corner, size: logo.size ?? 1 });
+          }
+          return out;
+        }
+      }
+    }
+    // Fallback: initial params (channel not in playlists yet or no overlays)
     try {
       if (!params.logoOverlaysJson) return [];
       const p = JSON.parse(params.logoOverlaysJson);
       if (Array.isArray(p)) return p as ResolvedLogoOverlay[];
     } catch {}
     return [];
-  })();
+  }, [displayId, ctxChannel?.id, playlists, getLogoById, params.logoOverlaysJson]);
   const drmOptions = hasDrm ? {
     type: params.drmType as "widevine" | "fairplay" | "playready" | "clearkey",
     ...(params.drmLicense   ? { licenseServer: params.drmLicense } : {}),

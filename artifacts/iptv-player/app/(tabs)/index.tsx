@@ -281,8 +281,12 @@ function TiviMateScreen() {
   const handleExpandPlayer = useCallback(() => {
     if (!currentChannel) return;
     miniPlayerRef.current?.pause();
-    // Resolve logo overlays: convert logoId references to actual imageUrl + corner
-    const resolvedOverlays = (currentChannel.logoOverlays ?? [])
+    // Look up the fresh channel from playlists — currentChannel is a snapshot from
+    // when the channel was selected and may be missing logoOverlays added later.
+    const freshChannel =
+      playlists.flatMap((p) => p.channels).find((c) => c.id === currentChannel.id) ??
+      currentChannel;
+    const resolvedOverlays = (freshChannel.logoOverlays ?? [])
       .map((o) => {
         const logo = getLogoById(o.logoId);
         if (!logo) return null;
