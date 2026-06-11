@@ -1,7 +1,31 @@
+import { readFileSync } from "fs";
+import path from "path";
 import { Router } from "express";
 import { logger } from "../lib/logger";
 
 const router = Router();
+
+// ── Serve Shaka Player compiled bundle ──────────────────────────────────────
+// Loaded by VideoPlayer.web.tsx via <script> injection (avoids Metro bundler).
+let _shakaJs: Buffer | null = null;
+// __dirname in the built output is artifacts/api-server/dist/
+// Two levels up reaches the workspace root, then into iptv-player/node_modules.
+const SHAKA_FILE = path.resolve(
+  __dirname,
+  "../../iptv-player/node_modules/shaka-player/dist/shaka-player.compiled.js"
+);
+
+router.get("/shaka-player.js", (_req, res) => {
+  try {
+    if (!_shakaJs) _shakaJs = readFileSync(SHAKA_FILE);
+    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.send(_shakaJs);
+  } catch {
+    res.status(404).json({ error: "Shaka Player bundle not found on server" });
+  }
+});
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_CONTENT_LENGTH = 50 * 1024 * 1024;

@@ -52,16 +52,33 @@ interface Props {
   onStatus?: (status: "loading" | "ready" | "error", errorMsg?: string) => void;
 }
 
-// Shaka is required lazily so it only loads in the web bundle.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let _shaka: any = null;
+// Shaka Player is loaded via a <script> tag at runtime to avoid Metro bundler
+// symlink issues with pnpm workspaces. The compiled bundle is served by the API
+// server at /api/shaka-player.js so no CDN dependency is needed.
+
+let _shakaLoadPromise: Promise<void> | null = null;
+
+function ensureShaka(): Promise<void> {
+  // Already on window (loaded by a previous call)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  if ((window as any).shaka?.Player) return Promise.resolve();
+  if (_shakaLoadPromise) return _shakaLoadPromise;
+
+  _shakaLoadPromise = new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "/api/shaka-player.js";
+    script.onload = () => resolve();
+    script.onerror = () =>
+      reject(new Error("Failed to load Shaka Player from /api/shaka-player.js"));
+    document.head.appendChild(script);
+  });
+  return _shakaLoadPromise;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function getShaka(): any {
-  if (!_shaka) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    _shaka = require("shaka-player");
-  }
-  return _shaka;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (window as any).shaka;
 }
 
 const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
@@ -129,10 +146,13 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
     const el = videoRef.current;
     if (!el) return;
 
-    const shaka = getShaka();
     let active = true;
 
     (async () => {
+      await ensureShaka();
+      const shaka = getShaka();
+      if (!shaka || !active) return;
+
       shaka.polyfill.installAll();
 
       if (!shaka.Player.isBrowserSupported()) {
