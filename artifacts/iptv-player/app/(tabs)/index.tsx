@@ -56,7 +56,9 @@ interface MiniPlayerProps {
 }
 
 function MiniPlayerSection({ channel, program, accentColor, onExpand, playerRef }: MiniPlayerProps) {
-  const [videoSource, setVideoSource] = useState<{ uri: string; headers: Record<string, string> } | null>(null);
+  const { playlists } = usePlaylists();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [videoSource, setVideoSource] = useState<{ uri: string; headers: Record<string, string>; drm?: any } | null>(null);
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoError, setVideoError] = useState(false);
 
@@ -64,11 +66,28 @@ function MiniPlayerSection({ channel, program, accentColor, onExpand, playerRef 
     if (!channel) { setVideoSource(null); return; }
     setVideoLoading(true);
     setVideoError(false);
+
+    // Look up playlist-level DRM config for this channel
+    const playlist = playlists.find((p) => p.channels.some((c) => c.id === channel.id));
+    const drmCfg = playlist?.drmConfig;
+    const drmType = drmCfg?.type || channel.drmType || "";
+    const clearKeys = drmCfg?.clearKeys ?? {};
+    const licenseServer = drmCfg?.licenseServer || channel.drmLicenseServer || "";
+    const drmHeaders = drmCfg?.headers ?? {};
+
+    const drmOptions = drmType ? {
+      type: drmType,
+      ...(Object.keys(clearKeys).length ? { clearKeys } : {}),
+      ...(licenseServer ? { licenseServer } : {}),
+      ...(Object.keys(drmHeaders).length ? { headers: drmHeaders } : {}),
+    } : undefined;
+
     resolveStreamUrl(channel.url, channel.headers ?? {}).then(({ url, headers }) => {
-      setVideoSource({ uri: url, headers });
+      setVideoSource({ uri: url, headers, ...(drmOptions ? { drm: drmOptions } : {}) });
       setVideoLoading(false);
     });
-  }, [channel?.id]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel?.id, playlists]);
 
   const PLAYER_H = 155;
   const PLAYER_W = Math.round(PLAYER_H * (16 / 9));

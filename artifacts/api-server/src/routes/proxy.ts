@@ -213,13 +213,15 @@ router.get("/proxy/stream", async (req, res) => {
       ct.toLowerCase().includes("x-mpegurl") ||
       /\.m3u8?(\?|$)/i.test(url);
 
-    // Expose the real upstream URL so Shaka Player can resolve relative URLs.
-    res.setHeader("Access-Control-Expose-Headers", "X-Original-URL");
-    res.setHeader("X-Original-URL", upstream.url || url);
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store");
 
     if (isHls) {
+      // HLS: all segment/playlist URLs are rewritten to proxy paths by
+      // rewriteHlsManifest. Do NOT set X-Original-URL — Shaka's response
+      // filter would restore the upstream base URL and then try to resolve
+      // the already-proxied "/api/proxy/stream?url=..." paths against the
+      // upstream origin, producing doubled proxy URLs.
       const text = await upstream.text();
       if (text.length > MAX_CONTENT_LENGTH) {
         res.status(413).json({ error: "Manifest too large" });
@@ -231,7 +233,14 @@ router.get("/proxy/stream", async (req, res) => {
       return;
     }
 
-    // Binary content — forward as-is (TS segments, fMP4 init, keys, etc.)
+    // Non-HLS (DASH MPD, fMP4 init/segments, keys, etc.)
+    // Expose the original URL so Shaka can resolve relative segment URLs in
+    // DASH manifests against the correct upstream base before the request
+    // filter converts them back to proxy paths.
+    res.setHeader("Access-Control-Expose-Headers", "X-Original-URL");
+    res.setHeader("X-Original-URL", upstream.url || url);
+
+    // Binary content — forward as-is
     const cl = upstream.headers.get("content-length");
     if (cl) res.setHeader("Content-Length", cl);
     res.setHeader("Content-Type", ct || "application/octet-stream");
