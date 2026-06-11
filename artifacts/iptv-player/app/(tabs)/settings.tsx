@@ -105,7 +105,7 @@ function AddEPGModal({ visible, onClose, onAdd }: { visible: boolean; onClose: (
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={() => { reset(); onClose(); }}>
       <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" }} onPress={() => { reset(); onClose(); }}>
-        <View onStartShouldSetResponder={() => true} style={{ backgroundColor: colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: insets.bottom + 16 }}>
+        <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: insets.bottom + 16 }}>
           <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: "center", marginTop: 12, marginBottom: 4 }} />
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: colors.border }}>
             <Text style={{ fontSize: 18, fontWeight: "700" as const, color: colors.foreground }}>Add EPG Source</Text>
@@ -142,7 +142,7 @@ function AddEPGModal({ visible, onClose, onAdd }: { visible: boolean; onClose: (
               <Text style={{ fontSize: 15, fontWeight: "700" as const, color: "#fff" }}>Add EPG Source</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </Pressable>
       </Pressable>
     </Modal>
   );
@@ -166,7 +166,7 @@ function AddLogoModal({ visible, onClose, onAdd }: { visible: boolean; onClose: 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={() => { reset(); onClose(); }}>
       <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" }} onPress={() => { reset(); onClose(); }}>
-        <View onStartShouldSetResponder={() => true} style={{ backgroundColor: colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: insets.bottom + 16 }}>
+        <Pressable onPress={(e) => e.stopPropagation()} style={{ backgroundColor: colors.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: insets.bottom + 16 }}>
           <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: "center", marginTop: 12, marginBottom: 4 }} />
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: colors.border }}>
             <Text style={{ fontSize: 18, fontWeight: "700" as const, color: colors.foreground }}>Thêm Logo</Text>
@@ -200,7 +200,7 @@ function AddLogoModal({ visible, onClose, onAdd }: { visible: boolean; onClose: 
               <Text style={{ fontSize: 15, fontWeight: "700" as const, color: "#fff" }}>Thêm Logo</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </Pressable>
       </Pressable>
     </Modal>
   );
