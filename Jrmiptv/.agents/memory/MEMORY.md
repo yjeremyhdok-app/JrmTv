@@ -1,0 +1,1 @@
+- [Inline mini player + fullscreen OSD](iptv-player-player-arch.md) — channel press plays inline (context), tap mini player navigates to fullscreen player with OSD card + channel list panel.
