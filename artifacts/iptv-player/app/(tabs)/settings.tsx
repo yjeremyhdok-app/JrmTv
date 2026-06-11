@@ -20,6 +20,7 @@ import { useColors } from "@/hooks/useColors";
 import { useLogos, OverlayLogo } from "@/context/LogoContext";
 import { useAppSettings, AccentColor } from "@/context/AppSettingsContext";
 import { useEPG } from "@/context/EPGContext";
+import { usePlaylists } from "@/context/PlaylistContext";
 import { AssignLogoSheet } from "@/components/AssignLogoSheet";
 
 const SIZE_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -297,6 +298,9 @@ export default function SettingsScreen() {
   const { logos, addLogo, removeLogo } = useLogos();
   const { layoutMode, setLayoutMode, accentColor, setAccentColor, epgSources, addEPGSource, removeEPGSource } = useAppSettings();
   const { loading: epgLoading, loadFromUrl } = useEPG();
+  const { playlists } = usePlaylists();
+  // Playlists that carry an embedded EPG URL (url-tvg / x-tvg-url in header).
+  const playlistEpgSources = playlists.filter((p) => !!p.epgUrl);
   const topPad  = Platform.OS === "web" ? 0 : insets.top;
   const [addLogoVisible, setAddLogoVisible] = useState(false);
   const [addEPGVisible, setAddEPGVisible] = useState(false);
@@ -400,7 +404,7 @@ export default function SettingsScreen() {
             </TouchableOpacity>
           </View>
           <View style={{ backgroundColor: colors.card, borderRadius: 14, marginHorizontal: 16, borderWidth: 1, borderColor: colors.border, overflow: "hidden" }}>
-            {epgSources.length === 0 ? (
+            {epgSources.length === 0 && playlistEpgSources.length === 0 ? (
               <View style={{ alignItems: "center", padding: 28, gap: 10 }}>
                 <View style={{ width: 52, height: 52, borderRadius: 14, backgroundColor: colors.muted, alignItems: "center", justifyContent: "center" }}>
                   <Feather name="calendar" size={24} color={colors.mutedForeground} />
@@ -418,32 +422,66 @@ export default function SettingsScreen() {
                 </TouchableOpacity>
               </View>
             ) : (
-              epgSources.map((src, i) => (
-                <View key={src.id}>
-                  <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 14, gap: 12 }}>
-                    <View style={{ width: 36, height: 36, borderRadius: 9, backgroundColor: colors.muted, alignItems: "center", justifyContent: "center" }}>
-                      <Feather name="calendar" size={18} color={accentColor} />
+              <>
+                {/* Manually-added EPG sources */}
+                {epgSources.map((src, i) => (
+                  <View key={src.id}>
+                    <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 14, gap: 12 }}>
+                      <View style={{ width: 36, height: 36, borderRadius: 9, backgroundColor: colors.muted, alignItems: "center", justifyContent: "center" }}>
+                        <Feather name="calendar" size={18} color={accentColor} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 14, fontWeight: "600" as const, color: colors.foreground }} numberOfLines={1}>{src.name}</Text>
+                        <Text style={{ fontSize: 11, color: colors.mutedForeground, marginTop: 1 }} numberOfLines={1}>{src.url}</Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => loadFromUrl(src.url)}
+                        style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: `${accentColor}20`, alignItems: "center", justifyContent: "center" }}
+                      >
+                        <Feather name="refresh-cw" size={14} color={accentColor} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => handleDeleteEPG(src.id, src.name)}
+                        style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: "rgba(239,68,68,0.1)", alignItems: "center", justifyContent: "center" }}
+                      >
+                        <Feather name="trash-2" size={14} color={colors.destructive} />
+                      </TouchableOpacity>
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 14, fontWeight: "600" as const, color: colors.foreground }} numberOfLines={1}>{src.name}</Text>
-                      <Text style={{ fontSize: 11, color: colors.mutedForeground, marginTop: 1 }} numberOfLines={1}>{src.url}</Text>
-                    </View>
-                    <TouchableOpacity
-                      onPress={() => loadFromUrl(src.url)}
-                      style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: `${accentColor}20`, alignItems: "center", justifyContent: "center" }}
-                    >
-                      <Feather name="refresh-cw" size={14} color={accentColor} />
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => handleDeleteEPG(src.id, src.name)}
-                      style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: "rgba(239,68,68,0.1)", alignItems: "center", justifyContent: "center" }}
-                    >
-                      <Feather name="trash-2" size={14} color={colors.destructive} />
-                    </TouchableOpacity>
+                    {(i < epgSources.length - 1 || playlistEpgSources.length > 0) && (
+                      <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 16 }} />
+                    )}
                   </View>
-                  {i < epgSources.length - 1 && <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 16 }} />}
-                </View>
-              ))
+                ))}
+
+                {/* EPG URLs embedded in playlists (url-tvg / x-tvg-url) — auto-loaded */}
+                {playlistEpgSources.map((p, i) => (
+                  <View key={`playlist-epg-${p.id}`}>
+                    <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 14, gap: 12 }}>
+                      <View style={{ width: 36, height: 36, borderRadius: 9, backgroundColor: colors.muted, alignItems: "center", justifyContent: "center" }}>
+                        <Feather name="list" size={18} color={colors.mutedForeground} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <Text style={{ fontSize: 14, fontWeight: "600" as const, color: colors.foreground }} numberOfLines={1}>{p.name}</Text>
+                          <View style={{ backgroundColor: `${accentColor}22`, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
+                            <Text style={{ fontSize: 10, fontWeight: "600" as const, color: accentColor }}>AUTO</Text>
+                          </View>
+                        </View>
+                        <Text style={{ fontSize: 11, color: colors.mutedForeground, marginTop: 1 }} numberOfLines={1}>{p.epgUrl}</Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => p.epgUrl && loadFromUrl(p.epgUrl)}
+                        style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: `${accentColor}20`, alignItems: "center", justifyContent: "center" }}
+                      >
+                        <Feather name="refresh-cw" size={14} color={accentColor} />
+                      </TouchableOpacity>
+                    </View>
+                    {i < playlistEpgSources.length - 1 && (
+                      <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 16 }} />
+                    )}
+                  </View>
+                ))}
+              </>
             )}
             {epgLoading && (
               <View style={{ padding: 12, alignItems: "center", borderTopWidth: 1, borderTopColor: colors.border }}>

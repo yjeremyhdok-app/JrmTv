@@ -171,7 +171,12 @@ export function parsePlaylist(content: string, name: string, url?: string): Play
   let epgUrl: string | undefined;
   const firstLine = content.split("\n")[0] ?? "";
   if (firstLine.startsWith("#EXTM3U")) {
-    const match = firstLine.match(/url-tvg="([^"]+)"/i) ?? firstLine.match(/url-tvg=([^\s]+)/i);
+    // Both url-tvg and x-tvg-url are used across different IPTV providers.
+    const match =
+      firstLine.match(/url-tvg="([^"]+)"/i) ??
+      firstLine.match(/x-tvg-url="([^"]+)"/i) ??
+      firstLine.match(/url-tvg=([^\s"]+)/i) ??
+      firstLine.match(/x-tvg-url=([^\s"]+)/i);
     if (match?.[1]?.trim()) epgUrl = match[1].trim();
   }
 
