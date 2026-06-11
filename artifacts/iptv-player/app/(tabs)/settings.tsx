@@ -297,7 +297,7 @@ export default function SettingsScreen() {
   const insets  = useSafeAreaInsets();
   const { logos, addLogo, removeLogo } = useLogos();
   const { layoutMode, setLayoutMode, accentColor, setAccentColor, epgSources, addEPGSource, removeEPGSource } = useAppSettings();
-  const { loading: epgLoading, loadFromUrl } = useEPG();
+  const { loading: epgLoading, error: epgError, loadFromUrl } = useEPG();
   const { playlists } = usePlaylists();
   // Playlists that carry an embedded EPG URL (url-tvg / x-tvg-url in header).
   const playlistEpgSources = playlists.filter((p) => !!p.epgUrl);
@@ -435,7 +435,7 @@ export default function SettingsScreen() {
                         <Text style={{ fontSize: 11, color: colors.mutedForeground, marginTop: 1 }} numberOfLines={1}>{src.url}</Text>
                       </View>
                       <TouchableOpacity
-                        onPress={() => loadFromUrl(src.url)}
+                        onPress={() => loadFromUrl(src.url, true)}
                         style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: `${accentColor}20`, alignItems: "center", justifyContent: "center" }}
                       >
                         <Feather name="refresh-cw" size={14} color={accentColor} />
@@ -470,7 +470,7 @@ export default function SettingsScreen() {
                         <Text style={{ fontSize: 11, color: colors.mutedForeground, marginTop: 1 }} numberOfLines={1}>{p.epgUrl}</Text>
                       </View>
                       <TouchableOpacity
-                        onPress={() => p.epgUrl && loadFromUrl(p.epgUrl)}
+                        onPress={() => p.epgUrl && loadFromUrl(p.epgUrl, true)}
                         style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: `${accentColor}20`, alignItems: "center", justifyContent: "center" }}
                       >
                         <Feather name="refresh-cw" size={14} color={accentColor} />
@@ -486,6 +486,12 @@ export default function SettingsScreen() {
             {epgLoading && (
               <View style={{ padding: 12, alignItems: "center", borderTopWidth: 1, borderTopColor: colors.border }}>
                 <Text style={{ fontSize: 12, color: colors.mutedForeground }}>Loading EPG data…</Text>
+              </View>
+            )}
+            {!epgLoading && epgError && (
+              <View style={{ padding: 12, flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: "rgba(239,68,68,0.06)" }}>
+                <Feather name="alert-circle" size={14} color={colors.destructive} />
+                <Text style={{ fontSize: 12, color: colors.destructive, flex: 1 }} numberOfLines={2}>{epgError}</Text>
               </View>
             )}
           </View>

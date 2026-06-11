@@ -297,9 +297,19 @@ export default function PlayerScreen() {
 
   // ── EPG program ─────────────────────────────────────────
   const currentEPGProgram = useMemo((): XMLTVProgram | null => {
-    const key = (displayTvgId || displayName).toLowerCase();
-    const list = epgPrograms[key] ?? epgPrograms[displayName.toLowerCase()] ?? [];
-    const now  = Date.now();
+    // Try multiple key forms in priority order:
+    //   1. tvg-id exact  2. name exact  3. tvg-id slug  4. name slug
+    // Slugging strips dots/underscores/spaces so "CNN.US" matches "CNNUS".
+    const slug = (s: string) => s.toLowerCase().replace(/[\s._-]+/g, "");
+    const tvgKey  = (displayTvgId || "").toLowerCase();
+    const nameKey = displayName.toLowerCase();
+    const list: XMLTVProgram[] =
+      (tvgKey  ? epgPrograms[tvgKey]       : undefined) ??
+      epgPrograms[nameKey]                              ??
+      (tvgKey  ? epgPrograms[slug(tvgKey)] : undefined) ??
+      epgPrograms[slug(nameKey)]                        ??
+      [];
+    const now = Date.now();
     return list.find((p) => p.startTime <= now && p.endTime > now) ?? null;
   }, [displayName, displayTvgId, epgPrograms]);
 
