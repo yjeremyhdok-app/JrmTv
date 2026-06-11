@@ -73,6 +73,67 @@ router.get("/proxy/playlist", async (req, res) => {
 });
 
 /**
+ * License proxy — forwards DRM license POST requests to avoid browser CORS.
+ * Used by VideoPlayer.web.tsx for ClearKey license server mode.
+ *
+ * Query params:
+ *   server — license server URL (required)
+ *   h      — JSON-serialised extra request headers (optional)
+ */
+router.post("/proxy/license", async (req, res) => {
+  const server = req.query["server"] as string | undefined;
+  const headersParam = req.query["h"] as string | undefined;
+
+  if (!server) { res.status(400).json({ error: "Missing server parameter" }); return; }
+
+  let parsedUrl: URL;
+  try { parsedUrl = new URL(server); } catch { res.status(400).json({ error: "Invalid server URL" }); return; }
+  if (!["http:", "https:"].includes(parsedUrl.protocol)) {
+    res.status(400).json({ error: "Only http/https URLs are allowed" }); return;
+  }
+
+  let customHeaders: Record<string, string> = {};
+  if (headersParam) { try { customHeaders = JSON.parse(headersParam); } catch { /* ignore */ } }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+  try {
+    // Collect the raw request body bytes
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const bodyBuf = Buffer.concat(chunks);
+
+    const upstream = await fetch(server, {
+      method: "POST",
+      headers: {
+        "Content-Type": req.headers["content-type"] ?? "application/octet-stream",
+        ...customHeaders,
+      },
+      body: bodyBuf,
+      signal: controller.signal,
+    });
+
+    if (!upstream.ok) {
+      res.status(upstream.status).json({ error: `License server returned HTTP ${upstream.status}` });
+      return;
+    }
+
+    const ct = upstream.headers.get("content-type") ?? "application/octet-stream";
+    res.setHeader("Content-Type", ct);
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    const buf = await upstream.arrayBuffer();
+    res.send(Buffer.from(buf));
+  } catch (e: unknown) {
+    const isAbort = e instanceof Error && e.name === "AbortError";
+    if (isAbort) { res.status(504).json({ error: "Request timed out" }); }
+    else { logger.error({ err: e, server }, "License proxy failed"); res.status(502).json({ error: "Failed to reach license server" }); }
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+/**
  * Stream proxy — forwards any HTTP/HTTPS URL with custom headers and rewrites
  * HLS manifest segment/playlist URLs so they also go through this proxy.
  *
