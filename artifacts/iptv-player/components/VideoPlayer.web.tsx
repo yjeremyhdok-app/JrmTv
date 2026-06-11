@@ -88,6 +88,9 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
   const videoRef = useRef<HTMLVideoElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const playerRef = useRef<any>(null);
+  // Set to true when shaka.Player.isBrowserSupported() is false (old iOS / unsupported
+  // browser) so that channel-switch effects know to use native <video> directly.
+  const isNativeFallbackRef = useRef(false);
   const drmRef = useRef<DrmOptions | null>(null);
   const customHeadersRef = useRef<Record<string, string>>({});
   const sourceRef = useRef(source);
@@ -109,32 +112,39 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
   }, [source]);
 
   // Load a stream URI.
-  // On iOS Safari, MSE/Shaka is unreliable — use native <video> for non-DRM
-  // streams (HLS plays natively). Only route through Shaka when DRM is set.
+  //
+  // Strategy:
+  //   1. Old/unsupported browsers (isBrowserSupported = false): native <video> only.
+  //   2. Desktop + modern browsers: always Shaka (MSE + optional EME for DRM).
+  //   3. iOS Safari: try Shaka first (works for DASH/DRM on iOS 17+); if Shaka
+  //      fails and the stream has no DRM, fall back to native <video> so that
+  //      HLS streams play via Safari's built-in player.
+  //
+  // Never pre-route iOS to native video upfront — that bypasses Shaka for DASH
+  // streams and causes MEDIA_ERR_SRC_NOT_SUPPORTED (code 4) for formats native
+  // Safari cannot play.
   const loadStream = useCallback(async (uri: string) => {
     if (!uri) return;
     const player = playerRef.current;
-    const el    = videoRef.current;
-    const drm   = drmRef.current;
+    const el     = videoRef.current;
+    const drm    = drmRef.current;
     const hasDrm = !!drm?.type;
 
     const isIOS =
       typeof navigator !== "undefined" &&
       /iPad|iPhone|iPod/.test(navigator.userAgent);
 
-    // ── iOS non-DRM path: native <video> ────────────────────────────────────
-    if (isIOS && !hasDrm) {
+    // ── Native-only path (isBrowserSupported = false, e.g. old iOS) ─────────
+    if (isNativeFallbackRef.current && !player) {
       if (!el) return;
       onStatusRef.current?.("loading");
-      // Unload Shaka so MSE doesn't conflict with the native src assignment
-      if (player) { try { await player.unload(); } catch { /* ignore */ } }
       el.src = uri;
       el.load();
       el.play().catch(() => {});
       return;
     }
 
-    // ── Shaka path (desktop + iOS DRM) ──────────────────────────────────────
+    // ── Shaka path ───────────────────────────────────────────────────────────
     if (!player) return;
 
     const hasInlineKeys =
@@ -155,10 +165,22 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
     try {
       onStatusRef.current?.("loading");
       await player.load(uri);
-      await videoRef.current?.play().catch(() => {});
+      await el?.play().catch(() => {});
     } catch (e: unknown) {
       const err = e as { code?: number; message?: string; data?: unknown[] } | null;
-      // Include any extra data Shaka attaches (HTTP status, URL) for debugging
+
+      // iOS + no DRM: Shaka failed (MSE limitations, proxy issue, etc.).
+      // Fall back to native <video> — HLS streams play natively on iOS Safari.
+      // DASH streams will also fall here but still won't play (nothing we can do).
+      if (isIOS && !hasDrm && el) {
+        try { await player.unload(); } catch { /* ignore */ }
+        el.src = uri;
+        el.load();
+        el.play().catch(() => {});
+        return;
+      }
+
+      // All other failures: show Shaka error details.
       const extra = err?.data
         ? ` [${(err.data as unknown[]).slice(0, 2).join(", ")}]`
         : "";
@@ -183,9 +205,14 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
       shaka.polyfill.installAll();
 
       if (!shaka.Player.isBrowserSupported()) {
-        // Fallback for unsupported browsers: native <video> (HLS only on Safari).
+        // Fallback for unsupported browsers (e.g. old iOS): native <video>.
+        // Mark the flag so channel-switch effects know to use native video too.
+        isNativeFallbackRef.current = true;
         const uri = sourceRef.current?.uri ?? "";
-        if (uri) { el.src = uri; el.load(); el.play().catch(() => {}); }
+        if (uri && el) {
+          onStatusRef.current?.("loading");
+          el.src = uri; el.load(); el.play().catch(() => {});
+        }
         return;
       }
 
@@ -266,15 +293,10 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
   }, [loadStream]);
 
   // Re-load when the stream URI changes after initial mount.
-  // On iOS, Shaka may not initialise (playerRef stays null) but native video
-  // still needs to be updated, so allow the call when videoRef is available.
+  // The init IIFE handles the very first load; this only fires on channel
+  // switches (when playerRef is already set) or when in native-fallback mode.
   useEffect(() => {
-    const isIOS =
-      typeof navigator !== "undefined" &&
-      /iPad|iPhone|iPod/.test(navigator.userAgent);
-    const hasDrm = !!drmRef.current?.type;
-    const canLoadNative = isIOS && !hasDrm && !!videoRef.current;
-    if (source?.uri && (playerRef.current || canLoadNative)) {
+    if (source?.uri && (playerRef.current || isNativeFallbackRef.current)) {
       loadStream(source.uri);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
