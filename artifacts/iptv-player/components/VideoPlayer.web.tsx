@@ -108,12 +108,35 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
     };
   }, [source]);
 
-  // Load a stream URI into Shaka.
+  // Load a stream URI.
+  // On iOS Safari, MSE/Shaka is unreliable — use native <video> for non-DRM
+  // streams (HLS plays natively). Only route through Shaka when DRM is set.
   const loadStream = useCallback(async (uri: string) => {
+    if (!uri) return;
     const player = playerRef.current;
-    if (!player || !uri) return;
+    const el    = videoRef.current;
+    const drm   = drmRef.current;
+    const hasDrm = !!drm?.type;
 
-    const drm = drmRef.current;
+    const isIOS =
+      typeof navigator !== "undefined" &&
+      /iPad|iPhone|iPod/.test(navigator.userAgent);
+
+    // ── iOS non-DRM path: native <video> ────────────────────────────────────
+    if (isIOS && !hasDrm) {
+      if (!el) return;
+      onStatusRef.current?.("loading");
+      // Unload Shaka so MSE doesn't conflict with the native src assignment
+      if (player) { try { await player.unload(); } catch { /* ignore */ } }
+      el.src = uri;
+      el.load();
+      el.play().catch(() => {});
+      return;
+    }
+
+    // ── Shaka path (desktop + iOS DRM) ──────────────────────────────────────
+    if (!player) return;
+
     const hasInlineKeys =
       drm?.type === "clearkey" &&
       drm.clearKeys &&
@@ -134,8 +157,12 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
       await player.load(uri);
       await videoRef.current?.play().catch(() => {});
     } catch (e: unknown) {
-      const err = e as { code?: number; message?: string } | null;
-      const msg = `Load failed${err?.code != null ? ` (code ${err.code})` : ""}${err?.message ? `: ${err.message}` : ""}`;
+      const err = e as { code?: number; message?: string; data?: unknown[] } | null;
+      // Include any extra data Shaka attaches (HTTP status, URL) for debugging
+      const extra = err?.data
+        ? ` [${(err.data as unknown[]).slice(0, 2).join(", ")}]`
+        : "";
+      const msg = `Load failed${err?.code != null ? ` (code ${err.code})` : ""}${err?.message ? `: ${err.message}` : ""}${extra}`;
       onStatusRef.current?.("error", msg);
       onPlayingRef.current?.(false);
     }
@@ -239,8 +266,15 @@ const VideoPlayer = forwardRef<VideoPlayerRef, Props>(function VideoPlayer(
   }, [loadStream]);
 
   // Re-load when the stream URI changes after initial mount.
+  // On iOS, Shaka may not initialise (playerRef stays null) but native video
+  // still needs to be updated, so allow the call when videoRef is available.
   useEffect(() => {
-    if (source?.uri && playerRef.current) {
+    const isIOS =
+      typeof navigator !== "undefined" &&
+      /iPad|iPhone|iPod/.test(navigator.userAgent);
+    const hasDrm = !!drmRef.current?.type;
+    const canLoadNative = isIOS && !hasDrm && !!videoRef.current;
+    if (source?.uri && (playerRef.current || canLoadNative)) {
       loadStream(source.uri);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
