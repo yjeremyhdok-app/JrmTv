@@ -21,6 +21,7 @@ export interface Playlist {
   id: string;
   name: string;
   url?: string;
+  epgUrl?: string;
   format: "m3u" | "xspf" | "json" | "unknown";
   channels: Channel[];
   addedAt: number;
@@ -166,6 +167,14 @@ export function parsePlaylist(content: string, name: string, url?: string): Play
   const format = detectFormat(content);
   let channels: Channel[] = [];
 
+  // Extract EPG URL from #EXTM3U header line (url-tvg attribute)
+  let epgUrl: string | undefined;
+  const firstLine = content.split("\n")[0] ?? "";
+  if (firstLine.startsWith("#EXTM3U")) {
+    const match = firstLine.match(/url-tvg="([^"]+)"/i) ?? firstLine.match(/url-tvg=([^\s]+)/i);
+    if (match?.[1]?.trim()) epgUrl = match[1].trim();
+  }
+
   switch (format) {
     case "m3u":
       channels = parseM3U(content);
@@ -184,6 +193,7 @@ export function parsePlaylist(content: string, name: string, url?: string): Play
     id: generateId(),
     name,
     url,
+    epgUrl,
     format,
     channels,
     addedAt: Date.now(),

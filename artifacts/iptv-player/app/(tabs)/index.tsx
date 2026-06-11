@@ -236,10 +236,17 @@ function TiviMateScreen() {
   const osdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const miniPlayerRef = useRef<VideoPlayerRef | null>(null);
 
-  // Auto-load EPG sources
+  // Auto-load EPG from manually-added EPG sources
   useEffect(() => {
     epgSources.forEach((src) => loadFromUrl(src.url));
   }, [epgSources]);
+
+  // Auto-load EPG URL embedded in playlist files (url-tvg attribute)
+  useEffect(() => {
+    playlists.forEach((p) => {
+      if (p.epgUrl) loadFromUrl(p.epgUrl);
+    });
+  }, [playlists]);
 
   // Filtered channels based on group selection
   const filteredChannels = useMemo(() => {

@@ -73,8 +73,17 @@ export function EPGProvider({ children }: { children: React.ReactNode }) {
     setError(null);
 
     try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // On web, proxy through server to avoid CORS issues
+      const isWeb = typeof document !== "undefined";
+      const fetchUrl = isWeb
+        ? `/api/proxy/playlist?url=${encodeURIComponent(url)}`
+        : url;
+      const res = await fetch(fetchUrl);
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try { const j = await res.json() as { error?: string }; if (j.error) msg = j.error; } catch {}
+        throw new Error(msg);
+      }
       const text = await res.text();
       const data = parseXMLTV(text);
       const map = buildMap(data.programs);

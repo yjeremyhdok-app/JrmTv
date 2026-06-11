@@ -8,6 +8,8 @@ import React, {
   useState,
 } from "react";
 import {
+  NativeSyntheticEvent,
+  NativeScrollEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -20,14 +22,14 @@ import { Channel } from "@/utils/parsers";
 import { XMLTVProgram } from "@/utils/xmltvParser";
 
 /* ─── Grid constants ─────────────────────────────────────── */
-const CHAN_COL_W = 176;
+const CHAN_COL_W = 184;
 const ROW_H = 58;
 const RULER_H = 40;
-const MIN_PX = 4; // 4 px per minute
-const TOTAL_MINS = 24 * 60; // 1 day
-const TOTAL_W = TOTAL_MINS * MIN_PX; // 5760 px
-const TICK_MINS = 30; // ruler tick every 30 min
-const TICK_W = TICK_MINS * MIN_PX; // 120 px
+const MIN_PX = 4;
+const TOTAL_MINS = 24 * 60;
+const TOTAL_W = TOTAL_MINS * MIN_PX;
+const TICK_MINS = 30;
+const TICK_W = TICK_MINS * MIN_PX;
 
 /* ─── Time helpers ───────────────────────────────────────── */
 function getMidnight(): number {
@@ -44,16 +46,6 @@ function msToW(ms: number): number {
 function fmtTime(ms: number): string {
   const d = new Date(ms);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-/* ─── Sticky style helper (web only) ────────────────────── */
-function stickyTop(top: number) {
-  if (Platform.OS !== "web") return {};
-  return { position: "sticky", top, zIndex: 20 } as any;
-}
-function stickyLeft(left: number, zIndex = 10) {
-  if (Platform.OS !== "web") return {};
-  return { position: "sticky", left, zIndex, backgroundColor: "#111320" } as any;
 }
 
 /* ─── Progress of current program ───────────────────────── */
@@ -97,10 +89,6 @@ function ContextMenu({ channel, program, onClose, onFavorite, isFavorite, accent
               <Text style={cm.menuLabel}>Open in external player</Text>
             </TouchableOpacity>
             <TouchableOpacity style={cm.menuRow} onPress={onClose}>
-              <Feather name="circle" size={14} color="#c8d4e0" />
-              <Text style={cm.menuLabel}>Record</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={cm.menuRow} onPress={onClose}>
               <Feather name="info" size={14} color="#c8d4e0" />
               <Text style={cm.menuLabel}>Program description</Text>
             </TouchableOpacity>
@@ -116,10 +104,6 @@ function ContextMenu({ channel, program, onClose, onFavorite, isFavorite, accent
           </Text>
         </TouchableOpacity>
         <TouchableOpacity style={cm.menuRow} onPress={onClose}>
-          <Feather name="tv" size={14} color="#c8d4e0" />
-          <Text style={cm.menuLabel}>Assign EPG</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={cm.menuRow} onPress={onClose}>
           <Feather name="slash" size={14} color="#ef4444" />
           <Text style={[cm.menuLabel, { color: "#ef4444" }]}>Block channel</Text>
         </TouchableOpacity>
@@ -128,40 +112,29 @@ function ContextMenu({ channel, program, onClose, onFavorite, isFavorite, accent
   );
 }
 
-/* ─── Time ruler ─────────────────────────────────────────── */
-function TimeRuler({ midnight, currentX }: { midnight: number; currentX: number }) {
+/* ─── Time ruler content (used inside synced ruler scroll) ── */
+function TimeRulerContent({ midnight, currentX }: { midnight: number; currentX: number }) {
   const ticks = useMemo(() => {
-    const result = [];
+    const result: { x: number; label: string }[] = [];
     for (let m = 0; m < TOTAL_MINS; m += TICK_MINS) {
-      result.push({ mins: m, x: m * MIN_PX, label: fmtTime(midnight + m * 60000) });
+      result.push({ x: m * MIN_PX, label: fmtTime(midnight + m * 60000) });
     }
     return result;
   }, [midnight]);
 
-  const now = new Date(midnight);
-  const dateLabel = now.toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric" });
-
   return (
-    <View style={[ruler.row, stickyTop(0)]}>
-      {/* Corner cell */}
-      <View style={[ruler.corner, stickyLeft(0, 30)]}>
-        <Text style={ruler.dateLabel}>{dateLabel}</Text>
-      </View>
-      {/* Ticks */}
-      <View style={{ width: TOTAL_W, height: RULER_H, position: "relative" }}>
-        {ticks.map(({ x, label }) => (
-          <View key={x} style={[ruler.tick, { left: x }]}>
-            <Text style={ruler.tickLabel}>{label}</Text>
-            <View style={ruler.tickLine} />
-          </View>
-        ))}
-        {/* Current time indicator in ruler */}
-        {currentX >= 0 && currentX <= TOTAL_W && (
-          <View style={[ruler.nowDot, { left: currentX }]}>
-            <View style={ruler.nowDotInner} />
-          </View>
-        )}
-      </View>
+    <View style={{ width: TOTAL_W, height: RULER_H, position: "relative", backgroundColor: "#0e0f1a" }}>
+      {ticks.map(({ x, label }) => (
+        <View key={x} style={[ruler.tick, { left: x }]}>
+          <Text style={ruler.tickLabel}>{label}</Text>
+          <View style={ruler.tickLine} />
+        </View>
+      ))}
+      {currentX >= 0 && currentX <= TOTAL_W && (
+        <View style={[ruler.nowDot, { left: currentX }]}>
+          <View style={ruler.nowDotInner} />
+        </View>
+      )}
     </View>
   );
 }
@@ -195,9 +168,11 @@ function ChannelCell({
         </View>
       )}
       <View style={ch.nameWrap}>
-        <Text style={[ch.name, isPlaying && { color: "#e8edf2" }]} numberOfLines={2}>{channel.name}</Text>
+        <Text style={[ch.name, isPlaying && { color: "#e8edf2" }]} numberOfLines={2}>
+          {channel.name}
+        </Text>
       </View>
-      {isPlaying && <Feather name="play" size={10} color={accentColor} style={{ marginRight: 4 }} />}
+      {isPlaying && <Feather name="play" size={10} color={accentColor} />}
     </TouchableOpacity>
   );
 }
@@ -246,12 +221,10 @@ function ProgramCell({
 }
 
 /* ─── No-info placeholder ───────────────────────────────── */
-function NoInfoStrip({ accentColor }: { accentColor: string }) {
+function NoInfoStrip() {
   const ticks = useMemo(() => {
-    const result = [];
-    for (let m = 0; m < TOTAL_MINS; m += TICK_MINS) {
-      result.push(m);
-    }
+    const result: number[] = [];
+    for (let m = 0; m < TOTAL_MINS; m += TICK_MINS) result.push(m);
     return result;
   }, []);
   return (
@@ -292,49 +265,67 @@ export function EPGGrid({
     program: XMLTVProgram | null;
   } | null>(null);
 
-  // Update current time every 30 s
+  // Scroll refs
+  const leftScrollRef = useRef<ScrollView>(null);
+  const rulerScrollRef = useRef<ScrollView>(null);
+  const mainHScrollRef = useRef<ScrollView>(null);
+  const mainVScrollRef = useRef<ScrollView>(null);
+
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
 
   const currentX = useMemo(() => msToX(now, midnight), [now, midnight]);
+  const initScrollLeft = useMemo(() => Math.max(0, currentX - 30 * MIN_PX), [currentX]);
 
-  // Initial scroll: 30 min before current time
-  const initScrollLeft = useMemo(
-    () => Math.max(0, currentX - 30 * MIN_PX),
-    [currentX]
-  );
-
-  const scrollRef = useRef<ScrollView>(null);
-
+  // Scroll to current time on mount
   useEffect(() => {
-    // Scroll to current time on mount
-    setTimeout(() => {
-      scrollRef.current?.scrollTo({ x: initScrollLeft, animated: false });
-    }, 100);
+    const t = setTimeout(() => {
+      mainHScrollRef.current?.scrollTo({ x: initScrollLeft, animated: false });
+      rulerScrollRef.current?.scrollTo({ x: initScrollLeft, animated: false });
+    }, 150);
+    return () => clearTimeout(t);
   }, [initScrollLeft]);
 
-  // Look up programs for a channel (try tvg-id first, then normalized name)
+  // Sync horizontal scroll → ruler
+  const onHorizontalScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      rulerScrollRef.current?.scrollTo({
+        x: e.nativeEvent.contentOffset.x,
+        animated: false,
+      });
+    },
+    []
+  );
+
+  // Sync vertical scroll → left channel list
+  const onVerticalScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      leftScrollRef.current?.scrollTo({
+        y: e.nativeEvent.contentOffset.y,
+        animated: false,
+      });
+    },
+    []
+  );
+
   const getProgs = useCallback(
     (channel: Channel): XMLTVProgram[] => {
-      const byId = channel.tvgId
-        ? epgPrograms[channel.tvgId.toLowerCase()]
-        : undefined;
-      if (byId?.length) return byId;
+      if (channel.tvgId) {
+        const byId = epgPrograms[channel.tvgId.toLowerCase()];
+        if (byId?.length) return byId;
+      }
       return epgPrograms[channel.name.toLowerCase()] ?? [];
     },
     [epgPrograms]
   );
 
-  // Get the program that spans a given timestamp for a channel
-  const getProgramAt = useCallback(
-    (channel: Channel, time: number): XMLTVProgram | null => {
-      const list = getProgs(channel);
-      return list.find((p) => p.startTime <= time && p.endTime > time) ?? null;
-    },
-    [getProgs]
-  );
+  const dateLabel = new Date(midnight).toLocaleDateString("en", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
 
   if (channels.length === 0) {
     return (
@@ -348,83 +339,108 @@ export function EPGGrid({
 
   return (
     <View style={grid.root}>
-      {/* 2-D scrollable area ─ web: overflow:auto, native: ScrollView horizontal */}
-      <ScrollView
-        ref={scrollRef}
-        horizontal
-        style={grid.scroll}
-        bounces={false}
-        showsHorizontalScrollIndicator={Platform.OS === "web"}
-        showsVerticalScrollIndicator={Platform.OS === "web"}
-        nestedScrollEnabled
-      >
-        <View style={{ width: CHAN_COL_W + TOTAL_W }}>
-          {/* ── Time ruler ── */}
-          <TimeRuler midnight={midnight} currentX={CHAN_COL_W + currentX} />
+      {/* ── LEFT COLUMN: frozen channel names ── */}
+      <View style={grid.leftCol}>
+        {/* Corner cell – aligns with the time ruler */}
+        <View style={grid.cornerCell}>
+          <Text style={ruler.dateLabel}>{dateLabel}</Text>
+        </View>
+        {/* Channel list – driven by right panel's vertical scroll */}
+        <ScrollView
+          ref={leftScrollRef}
+          scrollEnabled={false}
+          showsVerticalScrollIndicator={false}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 0 }}
+        >
+          {channels.map((channel, idx) => (
+            <ChannelCell
+              key={channel.id}
+              channel={channel}
+              index={idx}
+              isPlaying={channel.id === currentChannelId}
+              accentColor={accentColor}
+              onPress={() => onChannelPress(channel)}
+            />
+          ))}
+        </ScrollView>
+      </View>
 
-          {/* ── Channel rows ── */}
+      {/* ── RIGHT: time ruler + scrollable program grid ── */}
+      <View style={grid.rightPanel}>
+        {/* Frozen time ruler – synced horizontally to the program scroll */}
+        <View style={grid.rulerRow}>
           <ScrollView
-            showsVerticalScrollIndicator={false}
-            nestedScrollEnabled
+            ref={rulerScrollRef}
+            horizontal
+            scrollEnabled={false}
+            showsHorizontalScrollIndicator={false}
+            style={{ flex: 1 }}
           >
-            {channels.map((channel, idx) => {
-              const progs = getProgs(channel);
-              const currentProg = getProgramAt(channel, now);
-              const isPlaying = channel.id === currentChannelId;
-              const isFav = favoriteIds.includes(channel.id);
+            <TimeRulerContent midnight={midnight} currentX={currentX} />
+          </ScrollView>
+        </View>
 
+        {/* Program grid: horizontal outer + vertical inner */}
+        <ScrollView
+          ref={mainHScrollRef}
+          horizontal
+          bounces={false}
+          showsHorizontalScrollIndicator={Platform.OS === "web"}
+          onScroll={onHorizontalScroll}
+          scrollEventThrottle={16}
+          style={{ flex: 1 }}
+        >
+          <ScrollView
+            ref={mainVScrollRef}
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            onScroll={onVerticalScroll}
+            scrollEventThrottle={16}
+            nestedScrollEnabled
+            style={{ width: TOTAL_W }}
+          >
+            {channels.map((channel) => {
+              const progs = getProgs(channel);
+              const isPlaying = channel.id === currentChannelId;
               return (
                 <View
                   key={channel.id}
                   style={[
-                    grid.row,
+                    grid.progRow,
                     isPlaying && { backgroundColor: `${accentColor}0d` },
                   ]}
                 >
-                  {/* Channel info – sticky left on web */}
-                  <View style={[grid.chanCell, stickyLeft(0)]}>
-                    <ChannelCell
-                      channel={channel}
-                      index={idx}
-                      isPlaying={isPlaying}
-                      accentColor={accentColor}
-                      onPress={() => onChannelPress(channel)}
-                    />
-                  </View>
-
-                  {/* Program cells */}
-                  <View style={{ width: TOTAL_W, height: ROW_H, position: "relative" }}>
-                    {progs.length === 0 ? (
-                      <NoInfoStrip accentColor={accentColor} />
-                    ) : (
-                      progs.map((prog) => {
-                        const isCurrent = now >= prog.startTime && now < prog.endTime;
-                        return (
-                          <ProgramCell
-                            key={`${prog.startTime}`}
-                            prog={prog}
-                            midnight={midnight}
-                            isCurrent={isCurrent}
-                            accentColor={accentColor}
-                            onPress={() => onChannelPress(channel)}
-                            onLongPress={() =>
-                              setContextMenu({ channel, program: isCurrent ? prog : null })
-                            }
-                          />
-                        );
-                      })
-                    )}
-                    {/* Current-time vertical line */}
-                    {currentX >= 0 && currentX <= TOTAL_W && (
-                      <View style={[grid.timeLine, { left: currentX }]} />
-                    )}
-                  </View>
+                  {progs.length === 0 ? (
+                    <NoInfoStrip />
+                  ) : (
+                    progs.map((prog) => {
+                      const isCurrent = now >= prog.startTime && now < prog.endTime;
+                      return (
+                        <ProgramCell
+                          key={`${prog.startTime}`}
+                          prog={prog}
+                          midnight={midnight}
+                          isCurrent={isCurrent}
+                          accentColor={accentColor}
+                          onPress={() => onChannelPress(channel)}
+                          onLongPress={() =>
+                            setContextMenu({ channel, program: isCurrent ? prog : null })
+                          }
+                        />
+                      );
+                    })
+                  )}
+                  {/* Current-time vertical line */}
+                  {currentX >= 0 && currentX <= TOTAL_W && (
+                    <View style={[grid.timeLine, { left: currentX }]} />
+                  )}
                 </View>
               );
             })}
           </ScrollView>
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </View>
 
       {/* Context menu overlay */}
       {contextMenu && (
@@ -442,21 +458,53 @@ export function EPGGrid({
 }
 
 /* ─── Styles ─────────────────────────────────────────────── */
+const BG = "#0b0c15";
+const BG2 = "#0e0f1a";
+const BORDER = "#1a1d2e";
+
 const grid = StyleSheet.create({
-  root: { flex: 1, position: "relative", backgroundColor: "#0b0c15" },
-  scroll: { flex: 1 },
-  row: {
+  root: {
+    flex: 1,
     flexDirection: "row",
+    backgroundColor: BG,
+    overflow: "hidden",
+  },
+  // Frozen left column
+  leftCol: {
+    width: CHAN_COL_W,
+    borderRightWidth: 1,
+    borderRightColor: BORDER,
+    backgroundColor: BG2,
+    overflow: "hidden",
+  },
+  cornerCell: {
+    width: CHAN_COL_W,
+    height: RULER_H,
+    backgroundColor: BG2,
+    borderBottomWidth: 1,
+    borderBottomColor: BORDER,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  // Right panel
+  rightPanel: {
+    flex: 1,
+    overflow: "hidden",
+  },
+  rulerRow: {
+    height: RULER_H,
+    borderBottomWidth: 1,
+    borderBottomColor: BORDER,
+    backgroundColor: BG2,
+    overflow: "hidden",
+  },
+  // Program rows
+  progRow: {
+    width: TOTAL_W,
     height: ROW_H,
+    position: "relative",
     borderBottomWidth: 1,
     borderBottomColor: "#13141f",
-  },
-  chanCell: {
-    width: CHAN_COL_W,
-    height: ROW_H,
-    borderRightWidth: 1,
-    borderRightColor: "#1a1d2e",
-    backgroundColor: "#111320",
   },
   timeLine: {
     position: "absolute",
@@ -472,29 +520,13 @@ const grid = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 10,
-    backgroundColor: "#0b0c15",
+    backgroundColor: BG,
   },
   emptyTitle: { fontSize: 16, fontWeight: "600", color: "#3a4555" },
   emptyText: { fontSize: 13, color: "#2a3040", textAlign: "center" },
 });
 
 const ruler = StyleSheet.create({
-  row: {
-    flexDirection: "row",
-    height: RULER_H,
-    backgroundColor: "#0e0f1a",
-    borderBottomWidth: 1,
-    borderBottomColor: "#1a1d2e",
-  },
-  corner: {
-    width: CHAN_COL_W,
-    height: RULER_H,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRightWidth: 1,
-    borderRightColor: "#1a1d2e",
-    backgroundColor: "#0e0f1a",
-  },
   dateLabel: { fontSize: 11, fontWeight: "600", color: "#4a5a6a" },
   tick: {
     position: "absolute",
@@ -539,32 +571,37 @@ const ruler = StyleSheet.create({
 
 const ch = StyleSheet.create({
   cell: {
-    flex: 1,
+    width: CHAN_COL_W,
+    height: ROW_H,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 8,
     gap: 6,
-    overflow: "hidden",
+    borderBottomWidth: 1,
+    borderBottomColor: "#13141f",
+    backgroundColor: BG2,
   },
   num: {
-    width: 22,
+    width: 24,
     fontSize: 11,
     fontWeight: "600",
     color: "#3a4a5a",
     textAlign: "right",
+    flexShrink: 0,
   },
-  logo: { width: 36, height: 24, borderRadius: 3 },
+  logo: { width: 34, height: 22, borderRadius: 3, flexShrink: 0 },
   logoFallback: {
-    width: 36,
-    height: 24,
+    width: 34,
+    height: 22,
     borderRadius: 3,
     backgroundColor: "#1a1d2e",
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   logoText: { fontSize: 9, fontWeight: "700", color: "#3a4a5a" },
-  nameWrap: { flex: 1, overflow: "hidden" },
-  name: { fontSize: 12, fontWeight: "500", color: "#8899aa", lineHeight: 16 },
+  nameWrap: { flex: 1, minWidth: 0 },
+  name: { fontSize: 12, fontWeight: "500", color: "#8899aa", lineHeight: 15 },
 });
 
 const pc = StyleSheet.create({
@@ -620,7 +657,7 @@ const cm = StyleSheet.create({
     position: "absolute",
     right: 16,
     top: "50%",
-    transform: [{ translateY: -160 }],
+    transform: [{ translateY: -140 }],
     width: 240,
     backgroundColor: "#141521",
     borderRadius: 10,
@@ -641,17 +678,9 @@ const cm = StyleSheet.create({
     paddingVertical: 12,
   },
   searchText: { fontSize: 13, color: "#5a6b7c" },
-  menuDivider: { height: 1, backgroundColor: "#1e2535", marginHorizontal: 0 },
-  sectionHeader: {
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 4,
-  },
-  sectionTitle: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.5,
-  },
+  menuDivider: { height: 1, backgroundColor: "#1e2535" },
+  sectionHeader: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 4 },
+  sectionTitle: { fontSize: 11, fontWeight: "700", letterSpacing: 0.5 },
   menuRow: {
     flexDirection: "row",
     alignItems: "center",
