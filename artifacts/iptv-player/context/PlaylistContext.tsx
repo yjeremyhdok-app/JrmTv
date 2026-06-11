@@ -58,14 +58,30 @@ export function PlaylistProvider({ children }: { children: React.ReactNode }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const response = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          "Accept-Encoding": "gzip, deflate",
-          "Cache-Control": "no-cache",
-        },
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      // On web, direct cross-origin fetches are blocked by CORS.
+      // Route through the server-side proxy instead.
+      const isWeb = typeof document !== "undefined";
+      const fetchUrl = isWeb
+        ? `/api/proxy/playlist?url=${encodeURIComponent(url)}`
+        : url;
+      const fetchOptions: RequestInit = isWeb
+        ? { signal: controller.signal }
+        : {
+            signal: controller.signal,
+            headers: {
+              "Accept-Encoding": "gzip, deflate",
+              "Cache-Control": "no-cache",
+            },
+          };
+      const response = await fetch(fetchUrl, fetchOptions);
+      if (!response.ok) {
+        let errorMsg = `HTTP ${response.status}`;
+        try {
+          const json = await response.json() as { error?: string };
+          if (json.error) errorMsg = json.error;
+        } catch {}
+        throw new Error(errorMsg);
+      }
       return await response.text();
     } finally {
       clearTimeout(timer);
